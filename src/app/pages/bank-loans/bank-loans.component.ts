@@ -120,6 +120,45 @@ import {
           </div>
         </div>
 
+        <!-- Monthly vs 6-Months Payment Due Strip -->
+        @if (summary.scheduleSummary) {
+          <div class="schedule-due-grid">
+            <div class="card schedule-due-card monthly-due-card">
+              <div class="kpi-top">
+                <span class="kpi-icon">📅</span>
+                <span class="kpi-label">How Much to Pay Monthly (All Active Loans)</span>
+              </div>
+              <div class="due-split-row">
+                <div>
+                  <span class="num-lbl">Direct Monthly Loans ({{ summary.scheduleSummary.monthlyLoansCount }})</span>
+                  <strong class="due-amt text-danger">{{ summary.scheduleSummary.monthlyDueTotal | currency:'INR':'symbol':'1.0-0' }} <small>/mo</small></strong>
+                </div>
+                <div>
+                  <span class="num-lbl">Total Monthly Eqv. (Incl. 6-Mo / Yearly)</span>
+                  <strong class="due-amt text-primary">{{ summary.scheduleSummary.combinedMonthlyPayable | currency:'INR':'symbol':'1.0-0' }} <small>/mo</small></strong>
+                </div>
+              </div>
+            </div>
+
+            <div class="card schedule-due-card sixmo-due-card">
+              <div class="kpi-top">
+                <span class="kpi-icon">🗓️</span>
+                <span class="kpi-label">How Much to Pay in 6 Months</span>
+              </div>
+              <div class="due-split-row">
+                <div>
+                  <span class="num-lbl">6-Months-Once Loans ({{ summary.scheduleSummary.halfYearlyLoansCount }})</span>
+                  <strong class="due-amt text-warning">{{ summary.scheduleSummary.halfYearlyDueTotal | currency:'INR':'symbol':'1.0-0' }} <small>/6 mos</small></strong>
+                </div>
+                <div>
+                  <span class="num-lbl">Total 6-Month Outflow (All Loans)</span>
+                  <strong class="due-amt text-danger">{{ summary.scheduleSummary.combinedSixMonthPayable | currency:'INR':'symbol':'1.0-0' }} <small>/6 mos</small></strong>
+                </div>
+              </div>
+            </div>
+          </div>
+        }
+
         <!-- Category-Wise Totals Dashboard (With Interest vs Without Interest / Principal) -->
         @if (summary.categoryBreakdown && summary.categoryBreakdown.length > 0) {
           <div class="card category-summary-card">
@@ -144,7 +183,8 @@ import {
                     <th>Without Interest (Rem. Principal)</th>
                     <th>Interest Amount</th>
                     <th>With Interest (Total Payable)</th>
-                    <th>Monthly Eqv.</th>
+                    <th>Monthly Payable</th>
+                    <th>6 Months Payable</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -170,7 +210,8 @@ import {
                         <strong>{{ cat.currentTotalWithInterest | currency:'INR':'symbol':'1.0-0' }}</strong>
                         <small class="text-muted" style="display:block;">Sanctioned + Int: {{ cat.totalWithInterest | currency:'INR':'symbol':'1.0-0' }}</small>
                       </td>
-                      <td>{{ cat.monthlyEquivalent | currency:'INR':'symbol':'1.0-0' }}/mo</td>
+                      <td><strong>{{ cat.monthlyEquivalent | currency:'INR':'symbol':'1.0-0' }}</strong>/mo</td>
+                      <td><strong>{{ (cat.sixMonthPayable ?? (cat.monthlyEquivalent * 6)) | currency:'INR':'symbol':'1.0-0' }}</strong>/6m</td>
                     </tr>
                   }
                   <tr class="total-charge-row">
@@ -181,6 +222,7 @@ import {
                     <td class="text-warning"><strong>{{ categoryTotals.currentRemainingInterest | currency:'INR':'symbol':'1.0-0' }}</strong></td>
                     <td class="text-danger"><strong>{{ categoryTotals.currentTotalWithInterest | currency:'INR':'symbol':'1.0-0' }}</strong></td>
                     <td><strong>{{ categoryTotals.monthlyEquivalent | currency:'INR':'symbol':'1.0-0' }}/mo</strong></td>
+                    <td><strong>{{ categoryTotals.sixMonthPayable | currency:'INR':'symbol':'1.0-0' }}/6m</strong></td>
                   </tr>
                 </tbody>
               </table>
@@ -359,6 +401,12 @@ import {
                       }
                     </small>
                   </div>
+                </div>
+
+                <!-- Per-Loan Monthly vs 6 Months Payable Strip -->
+                <div class="loan-freq-strip">
+                  <span>📅 Monthly: <strong>{{ getLoanMonthlyPayable(loan) | currency:'INR':'symbol':'1.0-0' }}</strong>/mo</span>
+                  <span>🗓️ 6 Months: <strong>{{ getLoanSixMonthPayable(loan) | currency:'INR':'symbol':'1.0-0' }}</strong>/6m</span>
                 </div>
 
                 <!-- Principal Repayment Progress -->
@@ -1958,6 +2006,39 @@ import {
     .category-summary-card { margin-bottom: 1.25rem; }
     .cat-row { cursor: pointer; }
     .cat-row:hover td { background: #eef2ff !important; }
+    .schedule-due-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 1rem;
+      margin-bottom: 1.25rem;
+    }
+    .schedule-due-card { padding: 1rem 1.15rem; }
+    .monthly-due-card { border-left: 4px solid var(--danger); }
+    .sixmo-due-card { border-left: 4px solid var(--warning); }
+    .due-split-row {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.75rem;
+      margin-top: 0.35rem;
+    }
+    .due-split-row > div { display: flex; flex-direction: column; gap: 0.15rem; }
+    .due-amt { font-size: 1.25rem; font-weight: 800; }
+    .due-amt small { font-size: 0.75rem; font-weight: 600; color: var(--text-muted); }
+    .loan-freq-strip {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.5rem;
+      background: #f8fafc;
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-sm);
+      padding: 0.45rem 0.75rem;
+      font-size: 0.8rem;
+      flex-wrap: wrap;
+    }
+    @media (max-width: 768px) {
+      .schedule-due-grid, .due-split-row { grid-template-columns: 1fr; }
+    }
 
     .empty-card { text-align: center; padding: 2.5rem 1.5rem; }
     .empty-icon { font-size: 2.5rem; display: block; margin-bottom: 0.5rem; }
@@ -2130,7 +2211,8 @@ export class BankLoansComponent implements OnInit {
         remainingPrincipal: acc.remainingPrincipal + c.remainingPrincipal,
         currentRemainingInterest: acc.currentRemainingInterest + c.currentRemainingInterest,
         currentTotalWithInterest: acc.currentTotalWithInterest + c.currentTotalWithInterest,
-        monthlyEquivalent: acc.monthlyEquivalent + c.monthlyEquivalent
+        monthlyEquivalent: acc.monthlyEquivalent + c.monthlyEquivalent,
+        sixMonthPayable: acc.sixMonthPayable + (c.sixMonthPayable ?? c.monthlyEquivalent * 6)
       }),
       {
         activeCount: 0,
@@ -2138,9 +2220,22 @@ export class BankLoansComponent implements OnInit {
         remainingPrincipal: 0,
         currentRemainingInterest: 0,
         currentTotalWithInterest: 0,
-        monthlyEquivalent: 0
+        monthlyEquivalent: 0,
+        sixMonthPayable: 0
       }
     );
+  }
+
+  getLoanMonthlyPayable(loan: BankLoan): number {
+    const activeAmt = loan.calculation_method === 'interest_only'
+      ? (loan.current_periodic_interest ?? loan.periodic_payable_amount)
+      : loan.periodic_payable_amount;
+    const periodMonths = loan.payment_frequency === 'yearly' ? 12 : (loan.payment_frequency === 'half_yearly' ? 6 : 1);
+    return Math.round((activeAmt / periodMonths) * 100) / 100;
+  }
+
+  getLoanSixMonthPayable(loan: BankLoan): number {
+    return Math.round(this.getLoanMonthlyPayable(loan) * 6 * 100) / 100;
   }
 
   filterByCategory(category: string): void {

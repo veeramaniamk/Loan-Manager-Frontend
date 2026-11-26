@@ -771,6 +771,18 @@ export interface BankLoanCategoryBreakdown {
   chargesReceivable: number;
   currentTotalWithInterest: number;
   monthlyEquivalent: number;
+  sixMonthPayable?: number;
+}
+
+export interface BankLoanScheduleSummary {
+  monthlyDueTotal: number;
+  monthlyLoansCount: number;
+  halfYearlyDueTotal: number;
+  halfYearlyLoansCount: number;
+  yearlyDueTotal: number;
+  yearlyLoansCount: number;
+  combinedMonthlyPayable: number;
+  combinedSixMonthPayable: number;
 }
 
 export interface BankLoansOverviewSummary {
@@ -791,6 +803,7 @@ export interface BankLoansOverviewSummary {
     monthlyInterestOnly: number;
     totalInterestPaid: number;
   };
+  scheduleSummary?: BankLoanScheduleSummary;
   categoryBreakdown?: BankLoanCategoryBreakdown[];
   incomeSummary: {
     membersCount: number;
