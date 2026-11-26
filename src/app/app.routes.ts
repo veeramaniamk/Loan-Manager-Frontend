@@ -2,6 +2,7 @@ import { Routes } from '@angular/router';
 import { LoginComponent } from './pages/login/login.component';
 import { DashboardComponent } from './pages/dashboard/dashboard.component';
 import { LoansComponent } from './pages/loans/loans.component';
+import { BankLoansComponent } from './pages/bank-loans/bank-loans.component';
 import { PeopleComponent } from './pages/people/people.component';
 import { CateringComponent } from './pages/catering/catering.component';
 import { ExpensesComponent } from './pages/expenses/expenses.component';
@@ -22,6 +23,11 @@ export const routes: Routes = [
   {
     path: 'loans',
     component: LoansComponent,
+    canActivate: [authGuard]
+  },
+  {
+    path: 'bank-loans',
+    component: BankLoansComponent,
     canActivate: [authGuard]
   },
   {

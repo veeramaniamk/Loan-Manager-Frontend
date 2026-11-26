@@ -495,3 +495,212 @@ export interface SmsGatewayOverview {
   };
   accessGrants: number;
 }
+
+// ==========================================
+// 🏦 BANK LOANS, LOCAL INTEREST & FAMILY INCOME MODELS
+// ==========================================
+
+export type BankLoanSource = 'bank' | 'local';
+export type BankLoanCategory =
+  | 'gold'
+  | 'personal'
+  | 'home'
+  | 'farming'
+  | 'vehicle'
+  | 'education'
+  | 'business'
+  | 'local_interest'
+  | 'other';
+export type LoanCalculationMethod = 'reducing' | 'flat' | 'interest_only';
+export type LoanPaymentFrequency = 'monthly' | 'half_yearly' | 'yearly';
+export type LoanRateType = 'yearly' | 'monthly';
+export type FamilyRelationship =
+  | 'self'
+  | 'spouse'
+  | 'father'
+  | 'mother'
+  | 'brother'
+  | 'sister'
+  | 'son'
+  | 'daughter'
+  | 'other';
+
+export interface FamilyMemberIncome {
+  id: number;
+  user_id: number;
+  name: string;
+  relationship: FamilyRelationship;
+  occupation?: string;
+  monthly_salary: number;
+  monthly_expenses: number;
+  is_contributing: boolean | number;
+  notes?: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface AmortizationRow {
+  period: number;
+  dueDate: string;
+  openingBalance: number;
+  payableAmount: number;
+  interestPart: number;
+  principalPart: number;
+  closingBalance: number;
+  note?: string;
+}
+
+export interface FrequencyComparisonItem {
+  frequency: LoanPaymentFrequency;
+  label: string;
+  periodMonths: number;
+  installmentsCount: number;
+  periodicPayableAmount: number;
+  monthlyEquivalentPayable: number;
+  totalInterestAmount: number;
+  totalPayableAmount: number;
+}
+
+export interface BankLoanCalculation {
+  principalAmount: number;
+  annualRate: number;
+  monthlyRate: number;
+  periodMonths: number;
+  periodicRatePct: number;
+  installmentsCount: number;
+  periodicPayableAmount: number;
+  monthlyEquivalentPayable: number;
+  totalInterestAmount: number;
+  totalPayableAmount: number;
+  interestPercentageOfTotal: number;
+  schedule: AmortizationRow[];
+  formulaSteps: string[];
+  frequencyComparison: Record<LoanPaymentFrequency, FrequencyComparisonItem>;
+}
+
+export interface BankLoanPayment {
+  id: number;
+  bank_loan_id: number;
+  user_id: number;
+  payment_date: string;
+  total_amount: number;
+  principal_component: number;
+  interest_component: number;
+  payment_type: 'emi' | 'interest_only' | 'principal_part' | 'full_settlement';
+  payment_method: 'cash' | 'upi' | 'bank_transfer' | 'auto_debit' | 'cheque' | 'other';
+  notes?: string;
+  created_at?: string;
+}
+
+export interface BankLoan {
+  id: number;
+  user_id: number;
+  family_member_id?: number | null;
+  family_member_name?: string;
+  family_member_relationship?: FamilyRelationship;
+  loan_source: BankLoanSource;
+  loan_category: BankLoanCategory;
+  loan_title: string;
+  lender_name: string;
+  account_number?: string;
+  principal_amount: number;
+  interest_rate: number;
+  rate_type: LoanRateType;
+  calculation_method: LoanCalculationMethod;
+  payment_frequency: LoanPaymentFrequency;
+  tenure_months: number;
+  start_date: string;
+  next_due_date?: string;
+  periodic_payable_amount: number;
+  total_interest_amount: number;
+  total_payable_amount: number;
+  status: 'active' | 'closed';
+  notes?: string;
+  total_paid?: number;
+  principal_paid?: number;
+  interest_paid?: number;
+  remaining_principal: number;
+  remaining_payable_estimate?: number;
+  current_periodic_interest?: number;
+  payments_count?: number;
+  calculation?: BankLoanCalculation;
+  payments?: BankLoanPayment[];
+  created_at?: string;
+}
+
+export interface PayoffProjectionRow {
+  month: number;
+  date: string;
+  payment: number;
+  interestPaid: number;
+  principalPaid: number;
+  remainingBalance: number;
+}
+
+export interface BankPayoffPlan {
+  scope: 'total' | 'single';
+  singleLoanId: number | null;
+  bankLoansCount: number;
+  loans: Array<{
+    id: number;
+    loan_title: string;
+    loan_category: BankLoanCategory;
+    lender_name: string;
+    payment_frequency: LoanPaymentFrequency;
+    remainingPrincipal: number;
+    annualRate: number;
+    monthlyEquivalent: number;
+    estRemainingScheduledMonths: number;
+  }>;
+  grossMonthlyIncome: number;
+  monthlyExpenses: number;
+  netDisposableIncome: number;
+  monthlyBudgetUsed: number;
+  requiredMonthlyEmi: number;
+  monthlySurplusAfterEmi: number;
+  incomeCoverageRatio: number;
+  healthStatus: 'comfortable' | 'moderate' | 'tight' | 'deficit';
+  totalRemainingPrincipal: number;
+  scheduledRemainingInterest: number;
+  scheduledTotalPayable: number;
+  scheduledMonths: number;
+  scheduledDurationText: string;
+  scheduledCompletionDate: string | null;
+  canCompleteWithBudget: boolean;
+  firstMonthInterest: number;
+  shortfallPerMonth: number;
+  incomePlanMonths: number | null;
+  incomePlanDurationText: string | null;
+  incomePlanCompletionDate: string | null;
+  incomePlanTotalInterest: number | null;
+  incomePlanTotalPayable: number | null;
+  interestSavedVsSchedule: number;
+  monthsSavedVsSchedule: number;
+  projection: PayoffProjectionRow[];
+}
+
+export interface BankLoansOverviewSummary {
+  bankSummary: {
+    activeCount: number;
+    closedCount: number;
+    totalPrincipal: number;
+    remainingPrincipal: number;
+    totalInterest: number;
+    totalPayable: number;
+    monthlyEquivalentEmi: number;
+  };
+  localSummary: {
+    activeCount: number;
+    principalRemaining: number;
+    monthlyInterestOnly: number;
+    totalInterestPaid: number;
+  };
+  incomeSummary: {
+    membersCount: number;
+    contributingCount: number;
+    totalMonthlySalary: number;
+    totalMonthlyExpenses: number;
+    netDisposableIncome: number;
+  };
+  payoffOverview: BankPayoffPlan;
+}

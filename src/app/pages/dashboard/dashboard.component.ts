@@ -24,6 +24,9 @@ import { DashboardSummary, Loan, CateringSummary } from '../../core/models/loan.
           <a routerLink="/loans" class="btn btn-primary">
             <span>➕ Add New Loan</span>
           </a>
+          <a routerLink="/bank-loans" class="btn btn-secondary">
+            <span>🏦 Bank & EMI Loans</span>
+          </a>
           <a routerLink="/catering" class="btn btn-secondary">
             <span>🍽️ Catering</span>
           </a>

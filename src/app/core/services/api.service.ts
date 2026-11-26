@@ -26,7 +26,11 @@ import {
   SmsUser,
   SmsUserSummary,
   SmsLog,
-  SmsGatewayOverview
+  SmsGatewayOverview,
+  BankLoan,
+  BankLoansOverviewSummary,
+  BankPayoffPlan,
+  FamilyMemberIncome
 } from '../models/loan.model';
 import { environment } from '../../../environments/environment';
 
@@ -657,5 +661,110 @@ export class ApiService {
 
   getUserNotifications(userId: number): Observable<{ success: boolean; data: SmsNotification[] }> {
     return this.http.get<{ success: boolean; data: SmsNotification[] }>(`${this.baseUrl}/admin/sms/users/${userId}/notifications`);
+  }
+
+  // ==========================================
+  // 🏦 BANK LOANS, LOCAL INTEREST & FAMILY INCOME
+  // ==========================================
+
+  getBankLoansSummary(): Observable<{ success: boolean; data: BankLoansOverviewSummary }> {
+    return this.http.get<{ success: boolean; data: BankLoansOverviewSummary }>(`${this.baseUrl}/bank-loans/summary`);
+  }
+
+  getBankPayoffPlan(filters?: { loan_id?: number | null; monthly_budget?: number | null }): Observable<{ success: boolean; data: BankPayoffPlan }> {
+    let params = new HttpParams();
+    if (filters?.loan_id) params = params.set('loan_id', filters.loan_id.toString());
+    if (filters?.monthly_budget && filters.monthly_budget > 0) {
+      params = params.set('monthly_budget', filters.monthly_budget.toString());
+    }
+    return this.http.get<{ success: boolean; data: BankPayoffPlan }>(`${this.baseUrl}/bank-loans/payoff-plan`, { params });
+  }
+
+  getBankLoans(filters?: {
+    loan_source?: string;
+    loan_category?: string;
+    status?: string;
+    payment_frequency?: string;
+    family_member_id?: number | string;
+    search?: string;
+  }): Observable<{ success: boolean; data: BankLoan[] }> {
+    let params = new HttpParams();
+    if (filters) {
+      Object.entries(filters).forEach(([key, val]) => {
+        if (val !== undefined && val !== null && val !== '') {
+          params = params.set(key, val.toString());
+        }
+      });
+    }
+    return this.http.get<{ success: boolean; data: BankLoan[] }>(`${this.baseUrl}/bank-loans`, { params });
+  }
+
+  getBankLoanById(id: number): Observable<{ success: boolean; data: BankLoan }> {
+    return this.http.get<{ success: boolean; data: BankLoan }>(`${this.baseUrl}/bank-loans/${id}`);
+  }
+
+  createBankLoan(data: any): Observable<{ success: boolean; message: string; loanId: number }> {
+    return this.http.post<{ success: boolean; message: string; loanId: number }>(`${this.baseUrl}/bank-loans`, data);
+  }
+
+  updateBankLoan(id: number, data: any): Observable<{ success: boolean; message: string }> {
+    return this.http.put<{ success: boolean; message: string }>(`${this.baseUrl}/bank-loans/${id}`, data);
+  }
+
+  deleteBankLoan(id: number): Observable<{ success: boolean; message: string }> {
+    return this.http.delete<{ success: boolean; message: string }>(`${this.baseUrl}/bank-loans/${id}`);
+  }
+
+  addBankLoanPayment(loanId: number, payment: {
+    total_amount: number;
+    principal_component?: number;
+    interest_component?: number;
+    payment_type?: 'emi' | 'interest_only' | 'principal_part' | 'full_settlement';
+    payment_date?: string;
+    payment_method?: string;
+    notes?: string;
+  }): Observable<{ success: boolean; message: string; paymentId: number }> {
+    return this.http.post<{ success: boolean; message: string; paymentId: number }>(
+      `${this.baseUrl}/bank-loans/${loanId}/payments`,
+      payment
+    );
+  }
+
+  deleteBankLoanPayment(loanId: number, paymentId: number): Observable<{ success: boolean; message: string }> {
+    return this.http.delete<{ success: boolean; message: string }>(
+      `${this.baseUrl}/bank-loans/${loanId}/payments/${paymentId}`
+    );
+  }
+
+  getFamilyMembers(): Observable<{ success: boolean; data: FamilyMemberIncome[] }> {
+    return this.http.get<{ success: boolean; data: FamilyMemberIncome[] }>(`${this.baseUrl}/bank-loans/family-members`);
+  }
+
+  createFamilyMember(data: {
+    name: string;
+    relationship: string;
+    occupation?: string;
+    monthly_salary: number;
+    monthly_expenses?: number;
+    is_contributing?: boolean;
+    notes?: string;
+  }): Observable<{ success: boolean; message: string; memberId: number }> {
+    return this.http.post<{ success: boolean; message: string; memberId: number }>(
+      `${this.baseUrl}/bank-loans/family-members`,
+      data
+    );
+  }
+
+  updateFamilyMember(id: number, data: Partial<FamilyMemberIncome>): Observable<{ success: boolean; message: string }> {
+    return this.http.put<{ success: boolean; message: string }>(
+      `${this.baseUrl}/bank-loans/family-members/${id}`,
+      data
+    );
+  }
+
+  deleteFamilyMember(id: number): Observable<{ success: boolean; message: string }> {
+    return this.http.delete<{ success: boolean; message: string }>(
+      `${this.baseUrl}/bank-loans/family-members/${id}`
+    );
   }
 }
