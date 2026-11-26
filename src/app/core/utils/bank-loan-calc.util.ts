@@ -1,6 +1,7 @@
 import {
   AmortizationRow,
   BankLoanCalculation,
+  BankLoanRemainingBreakdown,
   FrequencyComparisonItem,
   LoanCalculationMethod,
   LoanPaymentFrequency,
@@ -48,6 +49,7 @@ function calculateSingle(params: {
   paymentFrequency: LoanPaymentFrequency;
   tenureMonths: number;
   startDate?: string;
+  customPeriodicPayable?: number | null;
 }): Omit<BankLoanCalculation, 'frequencyComparison'> {
   const P = Math.max(0, Number(params.principalAmount || 0));
   const rawRate = Math.max(0, Number(params.interestRate || 0));
@@ -87,7 +89,9 @@ function calculateSingle(params: {
     } else if (params.calculationMethod === 'flat') {
       totalInterestAmount = round2(P * (annualRate / 100) * (tenure / 12));
       totalPayableAmount = round2(P + totalInterestAmount);
-      periodicPayableAmount = round2(totalPayableAmount / N);
+      periodicPayableAmount = params.customPeriodicPayable && Number(params.customPeriodicPayable) > 0
+        ? round2(params.customPeriodicPayable)
+        : round2(totalPayableAmount / N);
 
       const interestPerPeriod = round2(totalInterestAmount / N);
       const principalPerPeriod = round2(P / N);
@@ -113,7 +117,9 @@ function calculateSingle(params: {
         balance = closingBalance;
       }
     } else {
-      if (r === 0) {
+      if (params.customPeriodicPayable && Number(params.customPeriodicPayable) > 0) {
+        periodicPayableAmount = round2(params.customPeriodicPayable);
+      } else if (r === 0) {
         periodicPayableAmount = round2(P / N);
       } else {
         const factor = Math.pow(1 + r, N);
@@ -127,6 +133,7 @@ function calculateSingle(params: {
         const isLast = i === N;
         const interestPart = round2(balance * r);
         let principalPart = isLast ? round2(balance) : round2(periodicPayableAmount - interestPart);
+        if (principalPart < 0) principalPart = 0;
         if (principalPart > balance) principalPart = round2(balance);
         const payableAmount = isLast ? round2(principalPart + interestPart) : periodicPayableAmount;
         const closingBalance = Math.max(0, round2(balance - principalPart));
@@ -200,13 +207,17 @@ export function previewBankLoanCalculation(params: {
   paymentFrequency: LoanPaymentFrequency;
   tenureMonths: number;
   startDate?: string;
+  customPeriodicPayable?: number | null;
+  installmentsPaidAlready?: number;
+  currentFuturePrincipal?: number | null;
 }): BankLoanCalculation {
   const primary = calculateSingle(params);
   const frequencies: LoanPaymentFrequency[] = ['monthly', 'half_yearly', 'yearly'];
   const frequencyComparison = {} as Record<LoanPaymentFrequency, FrequencyComparisonItem>;
 
   for (const freq of frequencies) {
-    const res = calculateSingle({ ...params, paymentFrequency: freq });
+    const useCustom = freq === params.paymentFrequency ? params.customPeriodicPayable : null;
+    const res = calculateSingle({ ...params, paymentFrequency: freq, customPeriodicPayable: useCustom });
     frequencyComparison[freq] = {
       frequency: freq,
       label: getFrequencyLabel(freq),
@@ -219,8 +230,47 @@ export function previewBankLoanCalculation(params: {
     };
   }
 
+  const paidAlready = Math.max(0, Math.round(Number(params.installmentsPaidAlready || 0)));
+  const periodMonths = getFrequencyMonths(params.paymentFrequency);
+  const tenureMonths = Math.max(1, Math.round(Number(params.tenureMonths || 12)));
+  const futureInput = params.currentFuturePrincipal !== undefined && params.currentFuturePrincipal !== null
+    ? Math.max(0, Number(params.currentFuturePrincipal))
+    : null;
+
+  let remainingBreakdown: BankLoanRemainingBreakdown | null = null;
+  if (paidAlready > 0 || (futureInput !== null && futureInput > 0)) {
+    const remainingMonths = Math.max(1, tenureMonths - paidAlready * periodMonths);
+    const estBalAfterPaid = paidAlready > 0 && primary.schedule[paidAlready - 1]
+      ? primary.schedule[paidAlready - 1].closingBalance
+      : primary.principalAmount;
+    const remPrincipal = futureInput !== null && futureInput > 0 ? futureInput : estBalAfterPaid;
+
+    const remCalc = calculateSingle({
+      principalAmount: remPrincipal,
+      interestRate: params.interestRate,
+      rateType: params.rateType,
+      calculationMethod: params.calculationMethod,
+      paymentFrequency: params.paymentFrequency,
+      tenureMonths: remainingMonths,
+      startDate: params.startDate,
+      customPeriodicPayable: params.customPeriodicPayable
+    });
+
+    remainingBreakdown = {
+      installmentsPaidAlready: paidAlready,
+      remainingMonths,
+      remainingInstallments: remCalc.installmentsCount,
+      remainingPrincipal: round2(remPrincipal),
+      remainingPeriodicPayable: remCalc.periodicPayableAmount,
+      remainingInterest: remCalc.totalInterestAmount,
+      remainingTotalPayable: remCalc.totalPayableAmount,
+      remainingSchedule: remCalc.schedule
+    };
+  }
+
   return {
     ...primary,
-    frequencyComparison
+    frequencyComparison,
+    remainingBreakdown
   };
 }

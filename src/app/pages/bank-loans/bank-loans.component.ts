@@ -246,15 +246,21 @@ import {
                 <h3 class="loan-title">{{ loan.loan_title }}</h3>
                 <p class="loan-lender text-muted">
                   {{ loan.lender_name }}
+                  @if (loan.branch_name) {
+                    <span> ({{ loan.branch_name }})</span>
+                  }
                   @if (loan.account_number) {
                     <span> · A/C: {{ loan.account_number }}</span>
+                  }
+                  @if (loan.repayment_mode && loan.loan_source === 'bank') {
+                    <span> · {{ loan.repayment_mode }}</span>
                   }
                 </p>
 
                 <!-- Actual vs Interest vs Full Payable Breakdown -->
                 <div class="loan-numbers-grid">
                   <div class="num-box">
-                    <span class="num-lbl">Actual Amount</span>
+                    <span class="num-lbl">Sanctioned / Actual Amount</span>
                     <strong class="num-val">{{ loan.principal_amount | currency:'INR':'symbol':'1.0-0' }}</strong>
                   </div>
                   <div class="num-box">
@@ -262,8 +268,15 @@ import {
                     <strong class="num-val text-warning">{{ loan.total_interest_amount | currency:'INR':'symbol':'1.0-0' }}</strong>
                   </div>
                   <div class="num-box">
-                    <span class="num-lbl">Full Payable w/ Interest</span>
-                    <strong class="num-val text-primary">{{ loan.total_payable_amount | currency:'INR':'symbol':'1.0-0' }}</strong>
+                    <span class="num-lbl">
+                      {{ (loan.installments_paid_already || loan.charges_receivable || loan.accrued_interest) ? 'Total Receivable (Statement)' : 'Full Payable w/ Interest' }}
+                    </span>
+                    <strong class="num-val text-primary">
+                      {{ ((loan.installments_paid_already || loan.charges_receivable || loan.accrued_interest) ? loan.total_receivable : loan.total_payable_amount) | currency:'INR':'symbol':'1.0-0' }}
+                    </strong>
+                    @if (loan.charges_receivable && loan.charges_receivable > 0) {
+                      <small class="text-danger">Incl. {{ loan.charges_receivable | currency:'INR':'symbol':'1.0-0' }} charges</small>
+                    }
                   </div>
                   <div class="num-box highlight-box">
                     <span class="num-lbl">Payable ({{ getFreqLabel(loan.payment_frequency) }})</span>
@@ -271,7 +284,11 @@ import {
                       {{ loan.periodic_payable_amount | currency:'INR':'symbol':'1.0-0' }}
                     </strong>
                     <small class="text-muted">
-                      {{ loan.calculation_method === 'interest_only' ? 'Interest Only' : (loan.calculation_method === 'flat' ? 'Flat EMI' : 'Reducing EMI') }}
+                      @if (loan.loan_source === 'bank' && loan.future_installments_count !== undefined) {
+                        {{ loan.future_installments_count }} future instl. left
+                      } @else {
+                        {{ loan.calculation_method === 'interest_only' ? 'Interest Only' : (loan.calculation_method === 'flat' ? 'Flat EMI' : 'Reducing EMI') }}
+                      }
                     </small>
                   </div>
                 </div>
@@ -561,6 +578,11 @@ import {
                     <option value="monthly">% Monthly (e.g. Local ₹2)</option>
                   </select>
                 </div>
+                @if (calcInput.rateType === 'monthly' && calcInput.interestRate > 5) {
+                  <small class="text-danger">
+                    ⚠️ {{ calcInput.interestRate }}% monthly = {{ calcInput.interestRate * 12 }}% per year! For Bank Loans, choose "% Yearly (p.a.)".
+                  </small>
+                }
               </div>
 
               <div class="form-group">
@@ -781,13 +803,20 @@ import {
 
                 <div class="form-group">
                   <label class="form-label">Interest Rate *</label>
-                  <div class="inline-pair">
-                    <input type="number" step="0.1" class="form-control" [(ngModel)]="loanForm.interest_rate" (ngModelChange)="updateLoanModalPreview()" min="0" />
-                    <select class="form-control" [(ngModel)]="loanForm.rate_type" (change)="updateLoanModalPreview()">
-                      <option value="yearly">% Per Year (p.a.)</option>
-                      <option value="monthly">% Per Month</option>
-                    </select>
-                  </div>
+                  @if (loanForm.loan_source === 'bank') {
+                    <div class="inline-pair">
+                      <input type="number" step="0.01" class="form-control" [(ngModel)]="loanForm.interest_rate" (ngModelChange)="updateLoanModalPreview()" min="0" />
+                      <div class="rate-unit-badge">% Per Year (p.a.)</div>
+                    </div>
+                  } @else {
+                    <div class="inline-pair">
+                      <input type="number" step="0.1" class="form-control" [(ngModel)]="loanForm.interest_rate" (ngModelChange)="updateLoanModalPreview()" min="0" />
+                      <select class="form-control" [(ngModel)]="loanForm.rate_type" (change)="updateLoanModalPreview()">
+                        <option value="monthly">% Per Month (e.g. 2%)</option>
+                        <option value="yearly">% Per Year (p.a.)</option>
+                      </select>
+                    </div>
+                  }
                 </div>
 
                 <div class="form-group">
@@ -820,9 +849,99 @@ import {
               </div>
 
               <div class="form-group">
-                <label class="form-label">Notes / Account Ref</label>
-                <input type="text" class="form-control" placeholder="Optional notes or A/C number" [(ngModel)]="loanForm.notes" />
+                <label class="form-label">Notes</label>
+                <input type="text" class="form-control" placeholder="Optional notes" [(ngModel)]="loanForm.notes" />
               </div>
+
+              <!-- Optional Bank Statement & Running Balance / Penalty Section -->
+              @if (loanForm.loan_source === 'bank') {
+                <div class="statement-extra-box">
+                  <div class="statement-extra-head" (click)="showAdvancedBankFields = !showAdvancedBankFields">
+                    <span>📄 Bank Statement Details, Running Balance & Optional Penalty Charges</span>
+                    <span class="badge badge-secondary">{{ showAdvancedBankFields ? 'Hide ▲' : 'Expand ▼' }}</span>
+                  </div>
+
+                  @if (showAdvancedBankFields) {
+                    <div class="modal-form-grid mt-1">
+                      <div class="form-group">
+                        <label class="form-label">Loan Account Number</label>
+                        <input type="text" class="form-control" placeholder="e.g. 700006855723" [(ngModel)]="loanForm.account_number" />
+                      </div>
+                      <div class="form-group">
+                        <label class="form-label">Branch Name</label>
+                        <input type="text" class="form-control" placeholder="e.g. Thirupanandhal-A" [(ngModel)]="loanForm.branch_name" />
+                      </div>
+                      <div class="form-group">
+                        <label class="form-label">Product / Scheme</label>
+                        <input type="text" class="form-control" placeholder="e.g. IB-BL-TAssesed" [(ngModel)]="loanForm.product_name" />
+                      </div>
+                      <div class="form-group">
+                        <label class="form-label">Customer ID</label>
+                        <input type="text" class="form-control" placeholder="e.g. 5446230" [(ngModel)]="loanForm.customer_id" />
+                      </div>
+                      <div class="form-group">
+                        <label class="form-label">Reference / Application No.</label>
+                        <input type="text" class="form-control" placeholder="e.g. SETRPPA0411470" [(ngModel)]="loanForm.reference_number" />
+                      </div>
+                      <div class="form-group">
+                        <label class="form-label">Disbursed Amount (₹)</label>
+                        <input type="number" class="form-control" placeholder="Same as sanctioned if full" [(ngModel)]="loanForm.disbursed_amount" />
+                      </div>
+                      <div class="form-group">
+                        <label class="form-label">Interest Rate Type</label>
+                        <select class="form-control" [(ngModel)]="loanForm.interest_rate_type">
+                          <option value="fixed">Fixed Rate</option>
+                          <option value="floating">Floating Rate</option>
+                        </select>
+                      </div>
+                      <div class="form-group">
+                        <label class="form-label">Repayment Mode</label>
+                        <input type="text" class="form-control" placeholder="NACH / Electronic Payment / SI" [(ngModel)]="loanForm.repayment_mode" />
+                      </div>
+                      <div class="form-group">
+                        <label class="form-label">Installments Already Paid (Before App)</label>
+                        <input type="number" class="form-control" [(ngModel)]="loanForm.installments_paid_already" (ngModelChange)="updateLoanModalPreview()" min="0" />
+                      </div>
+                      <div class="form-group">
+                        <label class="form-label">Current Bank EMI Override (₹ Optional)</label>
+                        <input type="number" class="form-control" placeholder="Leave blank for auto EMI" [(ngModel)]="loanForm.custom_periodic_payable" (ngModelChange)="updateLoanModalPreview()" />
+                      </div>
+                      <div class="form-group">
+                        <label class="form-label">Future Principal from Statement (₹ Optional)</label>
+                        <input type="number" class="form-control" placeholder="e.g. 1251691" [(ngModel)]="loanForm.current_future_principal" (ngModelChange)="updateLoanModalPreview()" />
+                      </div>
+                      <div class="form-group">
+                        <label class="form-label">Accrued Interest (₹ Optional)</label>
+                        <input type="number" class="form-control" placeholder="e.g. 11578" [(ngModel)]="loanForm.accrued_interest" />
+                      </div>
+                    </div>
+
+                    <div class="form-group">
+                      <label class="form-label">Co-Applicant Names (Optional)</label>
+                      <input type="text" class="form-control" placeholder="e.g. Dhanam, Kaliamurthy, Mangayarkarasi" [(ngModel)]="loanForm.co_applicants" />
+                    </div>
+
+                    <div class="penalty-opt-box">
+                      <label class="checkbox-inline">
+                        <input type="checkbox" [(ngModel)]="loanForm.enable_penalty_charges" />
+                        <strong>Enable Penalty / Overdue & Bounce Charges Tracking (Optional)</strong>
+                      </label>
+                      @if (loanForm.enable_penalty_charges) {
+                        <div class="modal-form-grid mt-1">
+                          <div class="form-group">
+                            <label class="form-label">Penalty Charges Rate (ODC % p.a.)</label>
+                            <input type="number" step="0.1" class="form-control" placeholder="e.g. 36" [(ngModel)]="loanForm.penalty_interest_rate" min="0" />
+                          </div>
+                          <div class="form-group">
+                            <label class="form-label">EMI / NACH Bounce Fee (₹)</label>
+                            <input type="number" class="form-control" placeholder="e.g. 590" [(ngModel)]="loanForm.bounce_charge_fee" min="0" />
+                          </div>
+                        </div>
+                      }
+                    </div>
+                  }
+                </div>
+              }
 
               <!-- Live Bank Calculation Preview Inside Modal -->
               @if (loanModalPreview) {
@@ -830,11 +949,11 @@ import {
                   <div class="preview-title">📊 Live Bank Calculation Preview ({{ getFreqLabel(loanForm.payment_frequency) }})</div>
                   <div class="preview-stats">
                     <div>
-                      <span>Actual Amount</span>
+                      <span>Sanctioned / Actual Amount</span>
                       <strong>{{ loanModalPreview.principalAmount | currency:'INR':'symbol':'1.0-0' }}</strong>
                     </div>
                     <div>
-                      <span>Total Interest</span>
+                      <span>Total Interest ({{ loanForm.tenure_months }} mos)</span>
                       <strong class="text-warning">{{ loanModalPreview.totalInterestAmount | currency:'INR':'symbol':'1.0-0' }}</strong>
                     </div>
                     <div>
@@ -846,6 +965,32 @@ import {
                       <strong class="text-danger">{{ loanModalPreview.periodicPayableAmount | currency:'INR':'symbol':'1.0-0' }}</strong>
                     </div>
                   </div>
+
+                  @if (loanModalPreview.remainingBreakdown) {
+                    <div class="preview-remaining-strip">
+                      <div class="preview-title" style="margin-bottom:0.35rem;">
+                        ⏳ Remaining Loan Summary ({{ loanModalPreview.remainingBreakdown.remainingInstallments }} of {{ loanModalPreview.installmentsCount }} cycles left)
+                      </div>
+                      <div class="preview-stats">
+                        <div>
+                          <span>Future Principal</span>
+                          <strong>{{ loanModalPreview.remainingBreakdown.remainingPrincipal | currency:'INR':'symbol':'1.0-0' }}</strong>
+                        </div>
+                        <div>
+                          <span>Remaining Interest</span>
+                          <strong class="text-warning">{{ loanModalPreview.remainingBreakdown.remainingInterest | currency:'INR':'symbol':'1.0-0' }}</strong>
+                        </div>
+                        <div>
+                          <span>Remaining Payable</span>
+                          <strong class="text-primary">{{ loanModalPreview.remainingBreakdown.remainingTotalPayable | currency:'INR':'symbol':'1.0-0' }}</strong>
+                        </div>
+                        <div>
+                          <span>EMI on Remaining Balance</span>
+                          <strong class="text-danger">{{ loanModalPreview.remainingBreakdown.remainingPeriodicPayable | currency:'INR':'symbol':'1.0-0' }}</strong>
+                        </div>
+                      </div>
+                    </div>
+                  }
                 </div>
               }
             </div>
@@ -877,24 +1022,182 @@ import {
                 <div class="alert alert-danger">{{ detailError }}</div>
               }
 
+              <!-- Bank Statement Metadata Banner (if entered) -->
+              @if (selectedLoanDetail.account_number || selectedLoanDetail.branch_name || selectedLoanDetail.reference_number || selectedLoanDetail.co_applicants) {
+                <div class="stmt-meta-card">
+                  @if (selectedLoanDetail.account_number) { <span><strong>A/C:</strong> {{ selectedLoanDetail.account_number }}</span> }
+                  @if (selectedLoanDetail.customer_id) { <span><strong>Customer ID:</strong> {{ selectedLoanDetail.customer_id }}</span> }
+                  @if (selectedLoanDetail.branch_name) { <span><strong>Branch:</strong> {{ selectedLoanDetail.branch_name }}</span> }
+                  @if (selectedLoanDetail.product_name) { <span><strong>Product:</strong> {{ selectedLoanDetail.product_name }}</span> }
+                  @if (selectedLoanDetail.reference_number) { <span><strong>Ref No:</strong> {{ selectedLoanDetail.reference_number }}</span> }
+                  @if (selectedLoanDetail.repayment_mode) { <span><strong>Mode:</strong> {{ selectedLoanDetail.repayment_mode }}</span> }
+                  @if (selectedLoanDetail.interest_rate_type) { <span><strong>Rate Type:</strong> {{ selectedLoanDetail.interest_rate_type | titlecase }}</span> }
+                  @if (selectedLoanDetail.co_applicants) { <span><strong>Co-Applicants:</strong> {{ selectedLoanDetail.co_applicants }}</span> }
+                </div>
+              }
+
               <!-- Top Summary Numbers -->
               <div class="calc-summary-grid">
                 <div class="num-box">
-                  <span class="num-lbl">Actual Loan Amount</span>
+                  <span class="num-lbl">Sanctioned / Actual Amount</span>
                   <strong>{{ selectedLoanDetail.principal_amount | currency:'INR':'symbol':'1.0-0' }}</strong>
+                  @if (selectedLoanDetail.disbursed_amount && selectedLoanDetail.disbursed_amount !== selectedLoanDetail.principal_amount) {
+                    <small class="text-muted">Disbursed: {{ selectedLoanDetail.disbursed_amount | currency:'INR':'symbol':'1.0-0' }}</small>
+                  }
                 </div>
                 <div class="num-box">
-                  <span class="num-lbl">Remaining Principal</span>
+                  <span class="num-lbl">Future Principal</span>
                   <strong class="text-danger">{{ selectedLoanDetail.remaining_principal | currency:'INR':'symbol':'1.0-0' }}</strong>
+                  @if (selectedLoanDetail.future_installments_count !== undefined && selectedLoanDetail.loan_source === 'bank') {
+                    <small class="text-muted">{{ selectedLoanDetail.future_installments_count }} future instl. ({{ selectedLoanDetail.future_installments_amount | currency:'INR':'symbol':'1.0-0' }})</small>
+                  }
                 </div>
                 <div class="num-box">
-                  <span class="num-lbl">Total Interest</span>
+                  <span class="num-lbl">Accrued Interest / Total Int.</span>
                   <strong class="text-warning">{{ selectedLoanDetail.total_interest_amount | currency:'INR':'symbol':'1.0-0' }}</strong>
+                  @if (selectedLoanDetail.accrued_interest) {
+                    <small class="text-muted">Accrued Int: {{ selectedLoanDetail.accrued_interest | currency:'INR':'symbol':'1.0-0' }}</small>
+                  }
                 </div>
-                <div class="num-box">
-                  <span class="num-lbl">Full Payable w/ Interest</span>
-                  <strong class="text-primary">{{ selectedLoanDetail.total_payable_amount | currency:'INR':'symbol':'1.0-0' }}</strong>
+                <div class="num-box highlight-box">
+                  <span class="num-lbl">Total Receivable (Statement)</span>
+                  <strong class="text-primary">{{ (selectedLoanDetail.total_receivable ?? selectedLoanDetail.remaining_principal) | currency:'INR':'symbol':'1.0-0' }}</strong>
+                  @if (selectedLoanDetail.charges_receivable && selectedLoanDetail.charges_receivable > 0) {
+                    <small class="text-danger">Incl. {{ selectedLoanDetail.charges_receivable | currency:'INR':'symbol':'1.0-0' }} overdue charges</small>
+                  }
                 </div>
+              </div>
+
+              <!-- Optional Penalty & Charges Break-up (Exact Statement Format) -->
+              <div class="charges-section">
+                <div class="charges-header">
+                  <div>
+                    <h4>⚠️ Penalty, Bounce & Overdue Charges <small class="text-muted">(Optional)</small></h4>
+                    @if (selectedLoanDetail.penalty_interest_rate || selectedLoanDetail.bounce_charge_fee) {
+                      <small class="text-muted">
+                        ODC Penalty Rate: {{ selectedLoanDetail.penalty_interest_rate || 0 }}% p.a. · Bounce Fee: {{ (selectedLoanDetail.bounce_charge_fee || 0) | currency:'INR':'symbol':'1.0-0' }}
+                      </small>
+                    }
+                  </div>
+                  <button class="btn btn-secondary btn-sm" (click)="showAddChargeForm = !showAddChargeForm">
+                    {{ showAddChargeForm ? '✕ Close' : '➕ Add Optional Charge / Penalty' }}
+                  </button>
+                </div>
+
+                @if (showAddChargeForm) {
+                  <div class="add-charge-card">
+                    <div class="pay-form-grid">
+                      <div class="form-group">
+                        <label class="form-label">Charge Type</label>
+                        <select class="form-control" [(ngModel)]="chargeForm.charge_category" (change)="onChargeCategoryChange()">
+                          <option value="penalty_odc">Penalty Charges (ODC)</option>
+                          <option value="cheque_bounce">Cheque / NACH Bounce</option>
+                          <option value="fvc">FVC (Field Visit Charge)</option>
+                          <option value="legal">Legal Charges</option>
+                          <option value="insurance_penalty">Insurance Renewal Penalty</option>
+                          <option value="other">Other Charges</option>
+                        </select>
+                      </div>
+                      <div class="form-group">
+                        <label class="form-label">Particulars *</label>
+                        <input type="text" class="form-control" placeholder="e.g. Normal Penalty Charged" [(ngModel)]="chargeForm.particulars" />
+                      </div>
+                      <div class="form-group">
+                        <label class="form-label">Demand (₹)</label>
+                        <input type="number" class="form-control" [(ngModel)]="chargeForm.demand_amount" min="0" />
+                      </div>
+                      <div class="form-group">
+                        <label class="form-label">Date</label>
+                        <input type="date" class="form-control" [(ngModel)]="chargeForm.charge_date" />
+                      </div>
+                    </div>
+                    <div class="pay-form-grid">
+                      <div class="form-group">
+                        <label class="form-label">Paid (₹ Optional)</label>
+                        <input type="number" class="form-control" [(ngModel)]="chargeForm.paid_amount" min="0" />
+                      </div>
+                      <div class="form-group">
+                        <label class="form-label">Waived (₹ Optional)</label>
+                        <input type="number" class="form-control" [(ngModel)]="chargeForm.waived_amount" min="0" />
+                      </div>
+                      <div class="form-group" style="grid-column: span 2; display:flex; align-items:flex-end;">
+                        <button class="btn btn-primary btn-sm" (click)="submitCharge()" [disabled]="savingCharge">
+                          {{ savingCharge ? 'Saving...' : '💾 Save Charge Entry' }}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                }
+
+                @if (selectedLoanDetail.enable_penalty_charges || (selectedLoanDetail.charges && selectedLoanDetail.charges.length > 0)) {
+                  @if (selectedLoanDetail.chargesBreakup) {
+                    <div class="table-container mt-1">
+                      <table class="data-table">
+                        <thead>
+                          <tr>
+                            <th>Overdue Particular</th>
+                            <th>Demand</th>
+                            <th>Paid</th>
+                            <th>Waiver Amount</th>
+                            <th>Receivable</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          @for (row of selectedLoanDetail.chargesBreakup.items; track row.category) {
+                            <tr>
+                              <td>{{ row.label }}</td>
+                              <td>{{ row.demand | currency:'INR':'symbol':'1.0-0' }}</td>
+                              <td class="text-success">{{ row.paid | currency:'INR':'symbol':'1.0-0' }}</td>
+                              <td class="text-info">{{ row.waived | currency:'INR':'symbol':'1.0-0' }}</td>
+                              <td><strong [class.text-danger]="row.receivable > 0">{{ row.receivable | currency:'INR':'symbol':'1.0-0' }}</strong></td>
+                            </tr>
+                          }
+                          <tr class="total-charge-row">
+                            <td><strong>Total</strong></td>
+                            <td><strong>{{ selectedLoanDetail.chargesBreakup.totals.demand | currency:'INR':'symbol':'1.0-0' }}</strong></td>
+                            <td class="text-success"><strong>{{ selectedLoanDetail.chargesBreakup.totals.paid | currency:'INR':'symbol':'1.0-0' }}</strong></td>
+                            <td class="text-info"><strong>{{ selectedLoanDetail.chargesBreakup.totals.waived | currency:'INR':'symbol':'1.0-0' }}</strong></td>
+                            <td class="text-danger"><strong>{{ selectedLoanDetail.chargesBreakup.totals.receivable | currency:'INR':'symbol':'1.0-0' }}</strong></td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  }
+
+                  @if (selectedLoanDetail.charges && selectedLoanDetail.charges.length > 0) {
+                    <details class="mt-1">
+                      <summary class="small-text text-muted" style="cursor:pointer;">View individual charge entries ({{ selectedLoanDetail.charges.length }})</summary>
+                      <div class="table-container mt-1">
+                        <table class="data-table">
+                          <thead>
+                            <tr>
+                              <th>Date</th>
+                              <th>Category</th>
+                              <th>Particulars</th>
+                              <th>Demand</th>
+                              <th>Paid</th>
+                              <th>Waived</th>
+                              <th></th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            @for (c of selectedLoanDetail.charges; track c.id) {
+                              <tr>
+                                <td>{{ c.charge_date | date:'dd MMM yyyy' }}</td>
+                                <td><span class="badge badge-warning">{{ c.charge_category }}</span></td>
+                                <td>{{ c.particulars }}</td>
+                                <td>{{ c.demand_amount | currency:'INR':'symbol':'1.0-0' }}</td>
+                                <td class="text-success">{{ c.paid_amount | currency:'INR':'symbol':'1.0-0' }}</td>
+                                <td>{{ c.waived_amount | currency:'INR':'symbol':'1.0-0' }}</td>
+                                <td><button class="btn btn-danger btn-sm" (click)="deleteCharge(c.id)">🗑️</button></td>
+                              </tr>
+                            }
+                          </tbody>
+                        </table>
+                      </div>
+                    </details>
+                  }
+                }
               </div>
 
               <!-- Record Payment Form -->
@@ -912,6 +1215,7 @@ import {
                         } @else {
                           <option value="emi">🏦 Regular Installment (EMI)</option>
                           <option value="principal_part">💰 Extra Principal Prepayment</option>
+                          <option value="charges_recovery">⚠️ Penalty / Bounce Charges Recovery</option>
                           <option value="interest_only">💸 Interest Only</option>
                           <option value="full_settlement">✅ Full Settlement</option>
                         }
@@ -982,8 +1286,35 @@ import {
                 </div>
               }
 
-              <!-- How Bank Calculates & 3-Frequency Comparison -->
+              <!-- How Bank Calculates & Remaining Balance Breakdown -->
               @if (selectedLoanDetail.calculation) {
+                @if (selectedLoanDetail.calculation.remainingBreakdown) {
+                  @let rem = selectedLoanDetail.calculation.remainingBreakdown;
+                  <div class="live-preview-box mt-1">
+                    <div class="preview-title">
+                      ⏳ Remaining Balance Calculation ({{ rem.remainingInstallments }} of {{ selectedLoanDetail.calculation.installmentsCount }} cycles left · {{ rem.installmentsPaidAlready }} paid)
+                    </div>
+                    <div class="preview-stats">
+                      <div>
+                        <span>Future Principal</span>
+                        <strong>{{ rem.remainingPrincipal | currency:'INR':'symbol':'1.0-0' }}</strong>
+                      </div>
+                      <div>
+                        <span>Remaining Future Interest</span>
+                        <strong class="text-warning">{{ rem.remainingInterest | currency:'INR':'symbol':'1.0-0' }}</strong>
+                      </div>
+                      <div>
+                        <span>Remaining Future Payable</span>
+                        <strong class="text-primary">{{ rem.remainingTotalPayable | currency:'INR':'symbol':'1.0-0' }}</strong>
+                      </div>
+                      <div>
+                        <span>Payable ({{ getFreqLabel(selectedLoanDetail.payment_frequency) }})</span>
+                        <strong class="text-danger">{{ rem.remainingPeriodicPayable | currency:'INR':'symbol':'1.0-0' }}</strong>
+                      </div>
+                    </div>
+                  </div>
+                }
+
                 <div class="formula-box mt-1">
                   <h4>📐 Complete Bank Calculation Breakdown</h4>
                   <ul>
@@ -1427,6 +1758,79 @@ import {
     .pay-form-footer { display: flex; gap: 0.65rem; align-items: center; }
     .checkbox-inline { display: flex; align-items: center; gap: 0.5rem; font-size: 0.85rem; margin-top: 0.5rem; }
 
+    .statement-extra-box {
+      border: 1px dashed var(--border-color);
+      border-radius: var(--radius-md);
+      padding: 0.75rem 0.9rem;
+      margin-bottom: 1rem;
+      background: #f8fafc;
+    }
+    .statement-extra-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 0.86rem;
+    }
+    .penalty-opt-box {
+      border-top: 1px solid var(--border-color);
+      padding-top: 0.65rem;
+      margin-top: 0.35rem;
+    }
+    .stmt-meta-card {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.65rem 1.25rem;
+      background: #f8fafc;
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-md);
+      padding: 0.75rem 1rem;
+      font-size: 0.82rem;
+      margin-bottom: 1rem;
+    }
+    .charges-section {
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-md);
+      padding: 0.9rem 1rem;
+      margin: 1rem 0;
+      background: #fffbeb;
+    }
+    .charges-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+    }
+    .charges-header h4 { margin: 0; font-size: 0.95rem; }
+    .add-charge-card {
+      background: #fff;
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-sm);
+      padding: 0.85rem;
+      margin-top: 0.75rem;
+    }
+    .rate-unit-badge {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0 0.75rem;
+      background: #eef2ff;
+      border: 1px solid #c7d2fe;
+      border-radius: var(--radius-md);
+      font-size: 0.82rem;
+      font-weight: 700;
+      color: var(--primary);
+      min-height: 42px;
+    }
+    .preview-remaining-strip {
+      border-top: 1px dashed #a5b4fc;
+      margin-top: 0.65rem;
+      padding-top: 0.65rem;
+    }
+    .total-charge-row td { background: #fef3c7 !important; }
+
     .empty-card { text-align: center; padding: 2.5rem 1.5rem; }
     .empty-icon { font-size: 2.5rem; display: block; margin-bottom: 0.5rem; }
     .empty-actions { display: flex; justify-content: center; gap: 0.75rem; margin-top: 1rem; flex-wrap: wrap; }
@@ -1498,6 +1902,7 @@ export class BankLoansComponent implements OnInit {
 
   // Add/Edit Loan Modal
   showLoanModal = false;
+  showAdvancedBankFields = false;
   editingLoanId: number | null = null;
   saving = false;
   modalError = '';
@@ -1507,24 +1912,40 @@ export class BankLoansComponent implements OnInit {
     family_member_id: number | null;
     loan_title: string;
     lender_name: string;
+    branch_name: string;
+    product_name: string;
+    account_number: string;
+    customer_id: string;
+    reference_number: string;
+    co_applicants: string;
     principal_amount: number;
+    disbursed_amount: number | null;
     interest_rate: number;
     rate_type: LoanRateType;
+    interest_rate_type: 'fixed' | 'floating';
+    repayment_mode: string;
     calculation_method: LoanCalculationMethod;
     payment_frequency: LoanPaymentFrequency;
     tenure_months: number;
+    installments_paid_already: number;
+    current_future_principal: number | null;
+    accrued_interest: number;
+    custom_periodic_payable: number | null;
+    enable_penalty_charges: boolean;
+    penalty_interest_rate: number;
+    bounce_charge_fee: number;
     start_date: string;
     notes: string;
   } = this.defaultLoanForm('bank');
   loanModalPreview: BankLoanCalculation | null = null;
 
-  // Loan Detail + Payment Modal
+  // Loan Detail + Payment + Optional Charges Modal
   showDetailModal = false;
   selectedLoanDetail: BankLoan | null = null;
   detailError = '';
   savingPayment = false;
   paymentForm: {
-    payment_type: 'emi' | 'interest_only' | 'principal_part' | 'full_settlement';
+    payment_type: 'emi' | 'interest_only' | 'principal_part' | 'charges_recovery' | 'full_settlement';
     total_amount: number;
     payment_date: string;
     payment_method: string;
@@ -1534,6 +1955,18 @@ export class BankLoansComponent implements OnInit {
     total_amount: 0,
     payment_date: new Date().toISOString().slice(0, 10),
     payment_method: 'bank_transfer',
+    notes: ''
+  };
+
+  showAddChargeForm = false;
+  savingCharge = false;
+  chargeForm = {
+    charge_category: 'penalty_odc',
+    particulars: 'Normal Penalty Charged',
+    demand_amount: 0,
+    paid_amount: 0,
+    waived_amount: 0,
+    charge_date: new Date().toISOString().slice(0, 10),
     notes: ''
   };
 
@@ -1672,12 +2105,28 @@ export class BankLoansComponent implements OnInit {
       family_member_id: null as number | null,
       loan_title: '',
       lender_name: '',
+      branch_name: '',
+      product_name: '',
+      account_number: '',
+      customer_id: '',
+      reference_number: '',
+      co_applicants: '',
       principal_amount: 100000,
+      disbursed_amount: null as number | null,
       interest_rate: source === 'local' ? 2 : 11.5,
       rate_type: (source === 'local' ? 'monthly' : 'yearly') as LoanRateType,
+      interest_rate_type: 'fixed' as 'fixed' | 'floating',
+      repayment_mode: 'NACH / Electronic Payment',
       calculation_method: (source === 'local' ? 'interest_only' : 'reducing') as LoanCalculationMethod,
       payment_frequency: 'monthly' as LoanPaymentFrequency,
       tenure_months: 12,
+      installments_paid_already: 0,
+      current_future_principal: null as number | null,
+      accrued_interest: 0,
+      custom_periodic_payable: null as number | null,
+      enable_penalty_charges: false,
+      penalty_interest_rate: 0,
+      bounce_charge_fee: 0,
       start_date: new Date().toISOString().slice(0, 10),
       notes: ''
     };
@@ -1686,6 +2135,7 @@ export class BankLoansComponent implements OnInit {
   openAddLoanModal(source: BankLoanSource = 'bank'): void {
     this.editingLoanId = null;
     this.modalError = '';
+    this.showAdvancedBankFields = false;
     this.loanForm = this.defaultLoanForm(source);
     this.updateLoanModalPreview();
     this.showLoanModal = true;
@@ -1694,18 +2144,53 @@ export class BankLoansComponent implements OnInit {
   openEditLoanModal(loan: BankLoan): void {
     this.editingLoanId = loan.id;
     this.modalError = '';
+    const normalizedRateType: LoanRateType = loan.loan_source === 'bank' ? 'yearly' : loan.rate_type;
+    const autoPreview = previewBankLoanCalculation({
+      principalAmount: loan.principal_amount,
+      interestRate: loan.interest_rate,
+      rateType: normalizedRateType,
+      calculationMethod: loan.calculation_method,
+      paymentFrequency: loan.payment_frequency,
+      tenureMonths: loan.tenure_months,
+      startDate: loan.start_date ? String(loan.start_date).slice(0, 10) : undefined
+    });
+    // Only preserve a custom EMI override if it meaningfully differs from auto-calculated EMI AND isn't a stale 222% monthly-rate mistake
+    const hasReasonableCustomEmi =
+      Boolean(loan.periodic_payable_amount) &&
+      !(loan.loan_source === 'bank' && loan.rate_type === 'monthly') &&
+      Math.abs(loan.periodic_payable_amount - autoPreview.periodicPayableAmount) > 5;
+
+    this.showAdvancedBankFields = Boolean(
+      loan.account_number || loan.branch_name || loan.installments_paid_already || loan.enable_penalty_charges || hasReasonableCustomEmi
+    );
     this.loanForm = {
       loan_source: loan.loan_source,
       loan_category: loan.loan_category,
       family_member_id: loan.family_member_id ?? null,
       loan_title: loan.loan_title,
       lender_name: loan.lender_name,
+      branch_name: loan.branch_name || '',
+      product_name: loan.product_name || '',
+      account_number: loan.account_number || '',
+      customer_id: loan.customer_id || '',
+      reference_number: loan.reference_number || '',
+      co_applicants: loan.co_applicants || '',
       principal_amount: loan.principal_amount,
+      disbursed_amount: loan.disbursed_amount ?? null,
       interest_rate: loan.interest_rate,
-      rate_type: loan.rate_type,
+      rate_type: normalizedRateType,
+      interest_rate_type: loan.interest_rate_type || 'fixed',
+      repayment_mode: loan.repayment_mode || 'NACH / Electronic Payment',
       calculation_method: loan.calculation_method,
       payment_frequency: loan.payment_frequency,
       tenure_months: loan.tenure_months,
+      installments_paid_already: loan.installments_paid_already || 0,
+      current_future_principal: loan.current_future_principal ?? null,
+      accrued_interest: loan.accrued_interest || 0,
+      custom_periodic_payable: hasReasonableCustomEmi ? loan.periodic_payable_amount : null,
+      enable_penalty_charges: Boolean(loan.enable_penalty_charges),
+      penalty_interest_rate: loan.penalty_interest_rate || 0,
+      bounce_charge_fee: loan.bounce_charge_fee || 0,
       start_date: loan.start_date ? String(loan.start_date).slice(0, 10) : new Date().toISOString().slice(0, 10),
       notes: loan.notes || ''
     };
@@ -1730,14 +2215,18 @@ export class BankLoansComponent implements OnInit {
   }
 
   updateLoanModalPreview(): void {
+    const effectiveRateType: LoanRateType = this.loanForm.loan_source === 'bank' ? 'yearly' : this.loanForm.rate_type;
     this.loanModalPreview = previewBankLoanCalculation({
       principalAmount: this.loanForm.principal_amount,
       interestRate: this.loanForm.interest_rate,
-      rateType: this.loanForm.rate_type,
+      rateType: effectiveRateType,
       calculationMethod: this.loanForm.calculation_method,
       paymentFrequency: this.loanForm.payment_frequency,
       tenureMonths: this.loanForm.tenure_months,
-      startDate: this.loanForm.start_date
+      startDate: this.loanForm.start_date,
+      customPeriodicPayable: this.loanForm.custom_periodic_payable,
+      installmentsPaidAlready: this.loanForm.installments_paid_already,
+      currentFuturePrincipal: this.loanForm.current_future_principal
     });
   }
 
@@ -1756,6 +2245,9 @@ export class BankLoansComponent implements OnInit {
     }
     this.saving = true;
     this.modalError = '';
+    if (this.loanForm.loan_source === 'bank') {
+      this.loanForm.rate_type = 'yearly';
+    }
 
     const obs = this.editingLoanId
       ? this.api.updateBankLoan(this.editingLoanId, this.loanForm)
@@ -1797,6 +2289,7 @@ export class BankLoansComponent implements OnInit {
   // ---------- Loan Detail & Payment Modal ----------
   openDetailModal(loanId: number): void {
     this.detailError = '';
+    this.showAddChargeForm = false;
     this.api.getBankLoanById(loanId).subscribe({
       next: res => {
         if (res.success) {
@@ -1832,11 +2325,63 @@ export class BankLoansComponent implements OnInit {
     const d = this.selectedLoanDetail;
     if (this.paymentForm.payment_type === 'interest_only') {
       this.paymentForm.total_amount = d.current_periodic_interest || d.periodic_payable_amount;
+    } else if (this.paymentForm.payment_type === 'charges_recovery') {
+      this.paymentForm.total_amount = d.charges_receivable || 0;
     } else if (this.paymentForm.payment_type === 'full_settlement') {
-      this.paymentForm.total_amount = Math.round(d.remaining_principal + (d.current_periodic_interest || 0));
+      this.paymentForm.total_amount = Math.round(d.remaining_principal + (d.accrued_interest || 0) + (d.charges_receivable || 0));
     } else if (this.paymentForm.payment_type === 'emi') {
       this.paymentForm.total_amount = d.periodic_payable_amount;
     }
+  }
+
+  onChargeCategoryChange(): void {
+    const defaults: Record<string, { particulars: string; amount: number }> = {
+      penalty_odc: { particulars: 'Normal Penalty Charged', amount: 0 },
+      cheque_bounce: { particulars: 'Insufficient Funds Bounce Charge', amount: this.selectedLoanDetail?.bounce_charge_fee || 590 },
+      fvc: { particulars: 'ENC FVC (Field Visit Charge)', amount: 295 },
+      legal: { particulars: 'Legal Charges', amount: 0 },
+      insurance_penalty: { particulars: 'Insurance Renewal Penalty', amount: 0 },
+      other: { particulars: 'Other Bank Charge', amount: 0 }
+    };
+    const pick = defaults[this.chargeForm.charge_category];
+    if (pick) {
+      this.chargeForm.particulars = pick.particulars;
+      if (pick.amount > 0) this.chargeForm.demand_amount = pick.amount;
+    }
+  }
+
+  submitCharge(): void {
+    if (!this.selectedLoanDetail) return;
+    if (!this.chargeForm.particulars.trim()) {
+      this.detailError = 'Enter charge particulars';
+      return;
+    }
+    this.savingCharge = true;
+    this.detailError = '';
+    this.api.addBankLoanCharge(this.selectedLoanDetail.id, this.chargeForm).subscribe({
+      next: () => {
+        this.savingCharge = false;
+        this.showAddChargeForm = false;
+        this.flashSuccess('Optional charge recorded');
+        this.openDetailModal(this.selectedLoanDetail!.id);
+        this.loadAll();
+      },
+      error: err => {
+        this.savingCharge = false;
+        this.detailError = err.error?.error || 'Failed to add charge';
+        this.cdr.markForCheck();
+      }
+    });
+  }
+
+  deleteCharge(chargeId: number): void {
+    if (!this.selectedLoanDetail || !confirm('Delete this charge entry?')) return;
+    this.api.deleteBankLoanCharge(this.selectedLoanDetail.id, chargeId).subscribe({
+      next: () => {
+        this.openDetailModal(this.selectedLoanDetail!.id);
+        this.loadAll();
+      }
+    });
   }
 
   submitPayment(): void {

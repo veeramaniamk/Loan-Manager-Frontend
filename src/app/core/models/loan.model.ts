@@ -561,6 +561,17 @@ export interface FrequencyComparisonItem {
   totalPayableAmount: number;
 }
 
+export interface BankLoanRemainingBreakdown {
+  installmentsPaidAlready: number;
+  remainingMonths: number;
+  remainingInstallments: number;
+  remainingPrincipal: number;
+  remainingPeriodicPayable: number;
+  remainingInterest: number;
+  remainingTotalPayable: number;
+  remainingSchedule: AmortizationRow[];
+}
+
 export interface BankLoanCalculation {
   principalAmount: number;
   annualRate: number;
@@ -576,6 +587,7 @@ export interface BankLoanCalculation {
   schedule: AmortizationRow[];
   formulaSteps: string[];
   frequencyComparison: Record<LoanPaymentFrequency, FrequencyComparisonItem>;
+  remainingBreakdown?: BankLoanRemainingBreakdown | null;
 }
 
 export interface BankLoanPayment {
@@ -583,13 +595,56 @@ export interface BankLoanPayment {
   bank_loan_id: number;
   user_id: number;
   payment_date: string;
+  installment_number?: number | null;
+  particulars?: string | null;
   total_amount: number;
   principal_component: number;
   interest_component: number;
-  payment_type: 'emi' | 'interest_only' | 'principal_part' | 'full_settlement';
+  payment_type: 'emi' | 'interest_only' | 'principal_part' | 'charges_recovery' | 'full_settlement';
   payment_method: 'cash' | 'upi' | 'bank_transfer' | 'auto_debit' | 'cheque' | 'other';
   notes?: string;
   created_at?: string;
+}
+
+export type BankChargeCategory =
+  | 'penalty_odc'
+  | 'cheque_bounce'
+  | 'fvc'
+  | 'legal'
+  | 'insurance_penalty'
+  | 'other';
+
+export interface BankLoanCharge {
+  id: number;
+  bank_loan_id: number;
+  user_id: number;
+  charge_date: string;
+  charge_category: BankChargeCategory;
+  particulars: string;
+  demand_amount: number;
+  paid_amount: number;
+  waived_amount: number;
+  notes?: string;
+  created_at?: string;
+}
+
+export interface BankLoanChargeBreakupItem {
+  category: BankChargeCategory;
+  label: string;
+  demand: number;
+  paid: number;
+  waived: number;
+  receivable: number;
+}
+
+export interface BankLoanChargesBreakup {
+  items: BankLoanChargeBreakupItem[];
+  totals: {
+    demand: number;
+    paid: number;
+    waived: number;
+    receivable: number;
+  };
 }
 
 export interface BankLoan {
@@ -602,13 +657,27 @@ export interface BankLoan {
   loan_category: BankLoanCategory;
   loan_title: string;
   lender_name: string;
-  account_number?: string;
+  branch_name?: string | null;
+  product_name?: string | null;
+  account_number?: string | null;
+  customer_id?: string | null;
+  reference_number?: string | null;
+  co_applicants?: string | null;
   principal_amount: number;
+  disbursed_amount?: number | null;
   interest_rate: number;
   rate_type: LoanRateType;
+  interest_rate_type?: 'fixed' | 'floating';
+  repayment_mode?: string | null;
   calculation_method: LoanCalculationMethod;
   payment_frequency: LoanPaymentFrequency;
   tenure_months: number;
+  installments_paid_already?: number;
+  current_future_principal?: number | null;
+  accrued_interest?: number;
+  enable_penalty_charges?: boolean | number;
+  penalty_interest_rate?: number;
+  bounce_charge_fee?: number;
   start_date: string;
   next_due_date?: string;
   periodic_payable_amount: number;
@@ -620,11 +689,22 @@ export interface BankLoan {
   principal_paid?: number;
   interest_paid?: number;
   remaining_principal: number;
+  charges_demand?: number;
+  charges_paid?: number;
+  charges_waived?: number;
+  charges_receivable?: number;
+  total_receivable?: number;
+  total_installments?: number;
+  installments_paid_total?: number;
+  future_installments_count?: number;
+  future_installments_amount?: number;
   remaining_payable_estimate?: number;
   current_periodic_interest?: number;
   payments_count?: number;
   calculation?: BankLoanCalculation;
   payments?: BankLoanPayment[];
+  charges?: BankLoanCharge[];
+  chargesBreakup?: BankLoanChargesBreakup;
   created_at?: string;
 }
 
@@ -687,6 +767,8 @@ export interface BankLoansOverviewSummary {
     remainingPrincipal: number;
     totalInterest: number;
     totalPayable: number;
+    chargesReceivable?: number;
+    totalReceivable?: number;
     monthlyEquivalentEmi: number;
   };
   localSummary: {

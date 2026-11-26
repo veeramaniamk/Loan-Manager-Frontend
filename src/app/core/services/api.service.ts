@@ -719,8 +719,10 @@ export class ApiService {
     total_amount: number;
     principal_component?: number;
     interest_component?: number;
-    payment_type?: 'emi' | 'interest_only' | 'principal_part' | 'full_settlement';
+    payment_type?: 'emi' | 'interest_only' | 'principal_part' | 'charges_recovery' | 'full_settlement';
     payment_date?: string;
+    installment_number?: number | null;
+    particulars?: string;
     payment_method?: string;
     notes?: string;
   }): Observable<{ success: boolean; message: string; paymentId: number }> {
@@ -733,6 +735,40 @@ export class ApiService {
   deleteBankLoanPayment(loanId: number, paymentId: number): Observable<{ success: boolean; message: string }> {
     return this.http.delete<{ success: boolean; message: string }>(
       `${this.baseUrl}/bank-loans/${loanId}/payments/${paymentId}`
+    );
+  }
+
+  addBankLoanCharge(loanId: number, charge: {
+    charge_date?: string;
+    charge_category: string;
+    particulars: string;
+    demand_amount: number;
+    paid_amount?: number;
+    waived_amount?: number;
+    notes?: string;
+  }): Observable<{ success: boolean; message: string; chargeId: number }> {
+    return this.http.post<{ success: boolean; message: string; chargeId: number }>(
+      `${this.baseUrl}/bank-loans/${loanId}/charges`,
+      charge
+    );
+  }
+
+  updateBankLoanCharge(loanId: number, chargeId: number, data: {
+    demand_amount?: number;
+    paid_amount?: number;
+    waived_amount?: number;
+    particulars?: string;
+    notes?: string;
+  }): Observable<{ success: boolean; message: string }> {
+    return this.http.put<{ success: boolean; message: string }>(
+      `${this.baseUrl}/bank-loans/${loanId}/charges/${chargeId}`,
+      data
+    );
+  }
+
+  deleteBankLoanCharge(loanId: number, chargeId: number): Observable<{ success: boolean; message: string }> {
+    return this.http.delete<{ success: boolean; message: string }>(
+      `${this.baseUrl}/bank-loans/${loanId}/charges/${chargeId}`
     );
   }
 
