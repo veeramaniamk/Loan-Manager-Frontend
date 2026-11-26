@@ -719,7 +719,7 @@ export class ApiService {
     total_amount: number;
     principal_component?: number;
     interest_component?: number;
-    payment_type?: 'emi' | 'interest_only' | 'principal_part' | 'charges_recovery' | 'full_settlement';
+    payment_type?: 'emi' | 'interest_only' | 'principal_part' | 'interest_and_principal' | 'charges_recovery' | 'full_settlement';
     payment_date?: string;
     installment_number?: number | null;
     particulars?: string;

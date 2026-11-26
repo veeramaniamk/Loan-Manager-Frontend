@@ -600,7 +600,7 @@ export interface BankLoanPayment {
   total_amount: number;
   principal_component: number;
   interest_component: number;
-  payment_type: 'emi' | 'interest_only' | 'principal_part' | 'charges_recovery' | 'full_settlement';
+  payment_type: 'emi' | 'interest_only' | 'principal_part' | 'interest_and_principal' | 'charges_recovery' | 'full_settlement';
   payment_method: 'cash' | 'upi' | 'bank_transfer' | 'auto_debit' | 'cheque' | 'other';
   notes?: string;
   created_at?: string;
@@ -759,6 +759,20 @@ export interface BankPayoffPlan {
   projection: PayoffProjectionRow[];
 }
 
+export interface BankLoanCategoryBreakdown {
+  category: BankLoanCategory;
+  loanSource: BankLoanSource;
+  activeCount: number;
+  principalAmount: number;
+  remainingPrincipal: number;
+  totalInterest: number;
+  totalWithInterest: number;
+  currentRemainingInterest: number;
+  chargesReceivable: number;
+  currentTotalWithInterest: number;
+  monthlyEquivalent: number;
+}
+
 export interface BankLoansOverviewSummary {
   bankSummary: {
     activeCount: number;
@@ -777,6 +791,7 @@ export interface BankLoansOverviewSummary {
     monthlyInterestOnly: number;
     totalInterestPaid: number;
   };
+  categoryBreakdown?: BankLoanCategoryBreakdown[];
   incomeSummary: {
     membersCount: number;
     contributingCount: number;

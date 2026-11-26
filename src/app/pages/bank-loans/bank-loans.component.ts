@@ -119,6 +119,74 @@ import {
             </div>
           </div>
         </div>
+
+        <!-- Category-Wise Totals Dashboard (With Interest vs Without Interest / Principal) -->
+        @if (summary.categoryBreakdown && summary.categoryBreakdown.length > 0) {
+          <div class="card category-summary-card">
+            <div class="section-header" style="margin-bottom:0.75rem;">
+              <div>
+                <h3>📊 Total Amounts by Loan Category</h3>
+                <p class="text-muted small-text">
+                  Shows remaining principal (without interest), interest, and full payable (with interest) — click any category to filter
+                </p>
+              </div>
+              @if (filters.loan_category) {
+                <button class="btn btn-secondary btn-sm" (click)="filterByCategory('')">Show All Categories</button>
+              }
+            </div>
+            <div class="table-container">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Loan Category</th>
+                    <th>Active</th>
+                    <th>Original Principal</th>
+                    <th>Without Interest (Rem. Principal)</th>
+                    <th>Interest Amount</th>
+                    <th>With Interest (Total Payable)</th>
+                    <th>Monthly Eqv.</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (cat of summary.categoryBreakdown; track cat.category) {
+                    <tr
+                      class="cat-row"
+                      [class.selected-freq-row]="filters.loan_category === cat.category"
+                      (click)="filterByCategory(cat.category)">
+                      <td>
+                        <strong>{{ getCategoryIcon(cat.category) }} {{ getCategoryLabel(cat.category) }}</strong>
+                        <span class="badge ml-1" [ngClass]="cat.loanSource === 'bank' ? 'badge-info' : 'badge-warning'">
+                          {{ cat.loanSource === 'bank' ? 'Bank' : 'Local' }}
+                        </span>
+                      </td>
+                      <td>{{ cat.activeCount }}</td>
+                      <td>{{ cat.principalAmount | currency:'INR':'symbol':'1.0-0' }}</td>
+                      <td class="text-primary"><strong>{{ cat.remainingPrincipal | currency:'INR':'symbol':'1.0-0' }}</strong></td>
+                      <td class="text-warning">
+                        <strong>{{ cat.currentRemainingInterest | currency:'INR':'symbol':'1.0-0' }}</strong>
+                        <small class="text-muted" style="display:block;">Full tenure int: {{ cat.totalInterest | currency:'INR':'symbol':'1.0-0' }}</small>
+                      </td>
+                      <td class="text-danger">
+                        <strong>{{ cat.currentTotalWithInterest | currency:'INR':'symbol':'1.0-0' }}</strong>
+                        <small class="text-muted" style="display:block;">Sanctioned + Int: {{ cat.totalWithInterest | currency:'INR':'symbol':'1.0-0' }}</small>
+                      </td>
+                      <td>{{ cat.monthlyEquivalent | currency:'INR':'symbol':'1.0-0' }}/mo</td>
+                    </tr>
+                  }
+                  <tr class="total-charge-row">
+                    <td><strong>Grand Total (All Categories)</strong></td>
+                    <td><strong>{{ categoryTotals.activeCount }}</strong></td>
+                    <td><strong>{{ categoryTotals.principalAmount | currency:'INR':'symbol':'1.0-0' }}</strong></td>
+                    <td class="text-primary"><strong>{{ categoryTotals.remainingPrincipal | currency:'INR':'symbol':'1.0-0' }}</strong></td>
+                    <td class="text-warning"><strong>{{ categoryTotals.currentRemainingInterest | currency:'INR':'symbol':'1.0-0' }}</strong></td>
+                    <td class="text-danger"><strong>{{ categoryTotals.currentTotalWithInterest | currency:'INR':'symbol':'1.0-0' }}</strong></td>
+                    <td><strong>{{ categoryTotals.monthlyEquivalent | currency:'INR':'symbol':'1.0-0' }}/mo</strong></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        }
       }
 
       <!-- Main Navigation Tabs -->
@@ -758,9 +826,9 @@ import {
               <div class="modal-form-grid">
                 <div class="form-group">
                   <label class="form-label">Category *</label>
-                  <select class="form-control" [(ngModel)]="loanForm.loan_category" (change)="updateLoanModalPreview()">
+                  <select class="form-control" [(ngModel)]="loanForm.loan_category" (change)="onCategoryChange()">
                     @if (loanForm.loan_source === 'bank') {
-                      <option value="gold">🥇 Gold Loan</option>
+                      <option value="gold">🥇 Gold Loan (6-Mo Interest / Release)</option>
                       <option value="personal">👤 Personal Loan</option>
                       <option value="home">🏠 Home Loan</option>
                       <option value="farming">🌾 Farming / Agriculture Loan</option>
@@ -774,6 +842,11 @@ import {
                       <option value="other">📌 Other Local Loan</option>
                     }
                   </select>
+                  @if (loanForm.loan_category === 'gold' && loanForm.calculation_method === 'interest_only') {
+                    <small class="text-primary">
+                      🥇 Gold Loan mode: Pay interest only every 6 months; pay principal + interest to release gold, or pay part-principal anytime.
+                    </small>
+                  }
                 </div>
 
                 <div class="form-group">
@@ -824,7 +897,7 @@ import {
                   <select class="form-control" [(ngModel)]="loanForm.calculation_method" (change)="updateLoanModalPreview()">
                     <option value="reducing">🏦 Bank Reducing Balance (EMI)</option>
                     <option value="flat">📊 Flat Interest Rate</option>
-                    <option value="interest_only">💸 Pay Only Interest Monthly/Cycle</option>
+                    <option value="interest_only">💸 Pay Only Interest (6-Mo / Monthly; Principal at Release)</option>
                   </select>
                 </div>
 
@@ -1203,43 +1276,95 @@ import {
               <!-- Record Payment Form -->
               @if (selectedLoanDetail.status === 'active') {
                 <div class="payment-form-card">
-                  <h4>💳 Record Payment</h4>
+                  <div class="section-header" style="margin-bottom:0.5rem;">
+                    <h4>💳 Record Payment</h4>
+                    @if (selectedLoanDetail.calculation_method === 'interest_only') {
+                      <span class="badge badge-warning">
+                        To Release / Close Now: {{ (selectedLoanDetail.remaining_principal + (selectedLoanDetail.current_periodic_interest || 0) + (selectedLoanDetail.charges_receivable || 0)) | currency:'INR':'symbol':'1.0-0' }}
+                        (Principal {{ selectedLoanDetail.remaining_principal | currency:'INR':'symbol':'1.0-0' }} + {{ getFreqLabel(selectedLoanDetail.payment_frequency) }} Int {{ (selectedLoanDetail.current_periodic_interest || 0) | currency:'INR':'symbol':'1.0-0' }})
+                      </span>
+                    }
+                  </div>
                   <div class="pay-form-grid">
                     <div class="form-group">
                       <label class="form-label">Payment Type</label>
                       <select class="form-control" [(ngModel)]="paymentForm.payment_type" (change)="onPaymentTypeChange()">
                         @if (selectedLoanDetail.calculation_method === 'interest_only') {
-                          <option value="interest_only">💸 Interest Only (Monthly/Cycle)</option>
-                          <option value="principal_part">💰 Principal Part-Payment</option>
-                          <option value="full_settlement">✅ Full Principal + Interest Closure</option>
+                          <option value="interest_only">💸 Pay Interest Only ({{ getFreqLabel(selectedLoanDetail.payment_frequency) }})</option>
+                          <option value="interest_and_principal">💰 Pay Interest + Principal Together</option>
+                          <option value="principal_part">💵 Pay Principal Only (Reduce Principal)</option>
+                          <option value="full_settlement">🥇 Pay Full Amount (Close / Release Gold)</option>
                         } @else {
                           <option value="emi">🏦 Regular Installment (EMI)</option>
-                          <option value="principal_part">💰 Extra Principal Prepayment</option>
+                          <option value="interest_and_principal">💰 Interest + Extra Principal Together</option>
+                          <option value="principal_part">💵 Extra Principal Prepayment</option>
                           <option value="charges_recovery">⚠️ Penalty / Bounce Charges Recovery</option>
                           <option value="interest_only">💸 Interest Only</option>
                           <option value="full_settlement">✅ Full Settlement</option>
                         }
                       </select>
                     </div>
-                    <div class="form-group">
-                      <label class="form-label">Amount (₹)</label>
-                      <input type="number" class="form-control" [(ngModel)]="paymentForm.total_amount" min="1" />
-                    </div>
-                    <div class="form-group">
-                      <label class="form-label">Date</label>
-                      <input type="date" class="form-control" [(ngModel)]="paymentForm.payment_date" />
-                    </div>
-                    <div class="form-group">
-                      <label class="form-label">Method</label>
-                      <select class="form-control" [(ngModel)]="paymentForm.payment_method">
-                        <option value="bank_transfer">Bank Transfer / Auto-Debit</option>
-                        <option value="upi">UPI</option>
-                        <option value="cash">Cash</option>
-                        <option value="cheque">Cheque</option>
-                        <option value="other">Other</option>
-                      </select>
-                    </div>
+
+                    @if (paymentForm.payment_type === 'interest_and_principal' || paymentForm.payment_type === 'full_settlement') {
+                      <div class="form-group">
+                        <label class="form-label">Interest Paid (₹)</label>
+                        <input type="number" class="form-control" [(ngModel)]="paymentForm.interest_component" (ngModelChange)="syncSplitPaymentTotal()" min="0" />
+                      </div>
+                      <div class="form-group">
+                        <label class="form-label">Principal Paid (₹)</label>
+                        <input type="number" class="form-control" [(ngModel)]="paymentForm.principal_component" (ngModelChange)="syncSplitPaymentTotal()" min="0" [max]="selectedLoanDetail.remaining_principal" />
+                      </div>
+                      <div class="form-group">
+                        <label class="form-label">Total Payable Now (₹)</label>
+                        <input type="number" class="form-control" [ngModel]="paymentForm.total_amount" readonly style="background:#eef2ff;font-weight:700;" />
+                      </div>
+                    } @else {
+                      <div class="form-group">
+                        <label class="form-label">Amount (₹)</label>
+                        <input type="number" class="form-control" [(ngModel)]="paymentForm.total_amount" min="1" />
+                      </div>
+                      <div class="form-group">
+                        <label class="form-label">Date</label>
+                        <input type="date" class="form-control" [(ngModel)]="paymentForm.payment_date" />
+                      </div>
+                      <div class="form-group">
+                        <label class="form-label">Method</label>
+                        <select class="form-control" [(ngModel)]="paymentForm.payment_method">
+                          <option value="bank_transfer">Bank Transfer / Auto-Debit</option>
+                          <option value="upi">UPI</option>
+                          <option value="cash">Cash</option>
+                          <option value="cheque">Cheque</option>
+                          <option value="other">Other</option>
+                        </select>
+                      </div>
+                    }
                   </div>
+
+                  @if (paymentForm.payment_type === 'interest_and_principal' || paymentForm.payment_type === 'full_settlement') {
+                    <div class="pay-form-grid" style="grid-template-columns: 1fr 1fr 2fr;">
+                      <div class="form-group">
+                        <label class="form-label">Date</label>
+                        <input type="date" class="form-control" [(ngModel)]="paymentForm.payment_date" />
+                      </div>
+                      <div class="form-group">
+                        <label class="form-label">Method</label>
+                        <select class="form-control" [(ngModel)]="paymentForm.payment_method">
+                          <option value="bank_transfer">Bank Transfer / Auto-Debit</option>
+                          <option value="upi">UPI</option>
+                          <option value="cash">Cash</option>
+                          <option value="cheque">Cheque</option>
+                          <option value="other">Other</option>
+                        </select>
+                      </div>
+                      <div class="form-group" style="display:flex;align-items:flex-end;">
+                        <small class="text-primary">
+                          After this payment: Remaining Principal = <strong>{{ getProjectedRemainingAfterPay() | currency:'INR':'symbol':'1.0-0' }}</strong>
+                          · Next {{ getFreqLabel(selectedLoanDetail.payment_frequency) }} Interest ≈ <strong>{{ getProjectedNextInterest() | currency:'INR':'symbol':'1.0-0' }}</strong>
+                        </small>
+                      </div>
+                    </div>
+                  }
+
                   <div class="pay-form-footer">
                     <input type="text" class="form-control" placeholder="Notes (optional)" [(ngModel)]="paymentForm.notes" />
                     <button class="btn btn-success" (click)="submitPayment()" [disabled]="savingPayment">
@@ -1830,6 +1955,9 @@ import {
       padding-top: 0.65rem;
     }
     .total-charge-row td { background: #fef3c7 !important; }
+    .category-summary-card { margin-bottom: 1.25rem; }
+    .cat-row { cursor: pointer; }
+    .cat-row:hover td { background: #eef2ff !important; }
 
     .empty-card { text-align: center; padding: 2.5rem 1.5rem; }
     .empty-icon { font-size: 2.5rem; display: block; margin-bottom: 0.5rem; }
@@ -1945,14 +2073,18 @@ export class BankLoansComponent implements OnInit {
   detailError = '';
   savingPayment = false;
   paymentForm: {
-    payment_type: 'emi' | 'interest_only' | 'principal_part' | 'charges_recovery' | 'full_settlement';
+    payment_type: 'emi' | 'interest_only' | 'principal_part' | 'interest_and_principal' | 'charges_recovery' | 'full_settlement';
     total_amount: number;
+    principal_component: number;
+    interest_component: number;
     payment_date: string;
     payment_method: string;
     notes: string;
   } = {
     payment_type: 'emi',
     total_amount: 0,
+    principal_component: 0,
+    interest_component: 0,
     payment_date: new Date().toISOString().slice(0, 10),
     payment_method: 'bank_transfer',
     notes: ''
@@ -1987,6 +2119,34 @@ export class BankLoansComponent implements OnInit {
 
   get activeBankLoansOnly(): BankLoan[] {
     return this.loans.filter(l => l.loan_source === 'bank' && l.status === 'active');
+  }
+
+  get categoryTotals() {
+    const list = this.summary?.categoryBreakdown || [];
+    return list.reduce(
+      (acc, c) => ({
+        activeCount: acc.activeCount + c.activeCount,
+        principalAmount: acc.principalAmount + c.principalAmount,
+        remainingPrincipal: acc.remainingPrincipal + c.remainingPrincipal,
+        currentRemainingInterest: acc.currentRemainingInterest + c.currentRemainingInterest,
+        currentTotalWithInterest: acc.currentTotalWithInterest + c.currentTotalWithInterest,
+        monthlyEquivalent: acc.monthlyEquivalent + c.monthlyEquivalent
+      }),
+      {
+        activeCount: 0,
+        principalAmount: 0,
+        remainingPrincipal: 0,
+        currentRemainingInterest: 0,
+        currentTotalWithInterest: 0,
+        monthlyEquivalent: 0
+      }
+    );
+  }
+
+  filterByCategory(category: string): void {
+    this.filters.loan_category = category;
+    this.activeTab = 'loans';
+    this.loadLoans();
   }
 
   ngOnInit(): void {
@@ -2207,9 +2367,24 @@ export class BankLoansComponent implements OnInit {
       if (this.loanForm.interest_rate === 11.5) this.loanForm.interest_rate = 2;
     } else {
       if (this.loanForm.loan_category === 'local_interest') this.loanForm.loan_category = 'personal';
-      if (this.loanForm.calculation_method === 'interest_only') this.loanForm.calculation_method = 'reducing';
+      if (this.loanForm.calculation_method === 'interest_only' && this.loanForm.loan_category !== 'gold') {
+        this.loanForm.calculation_method = 'reducing';
+      }
       this.loanForm.rate_type = 'yearly';
       if (this.loanForm.interest_rate === 2) this.loanForm.interest_rate = 11.5;
+    }
+    this.updateLoanModalPreview();
+  }
+
+  onCategoryChange(): void {
+    if (!this.editingLoanId && this.loanForm.loan_source === 'bank') {
+      if (this.loanForm.loan_category === 'gold') {
+        this.loanForm.calculation_method = 'interest_only';
+        this.loanForm.payment_frequency = 'half_yearly';
+      } else if (this.loanForm.calculation_method === 'interest_only') {
+        this.loanForm.calculation_method = 'reducing';
+        this.loanForm.payment_frequency = 'monthly';
+      }
     }
     this.updateLoanModalPreview();
   }
@@ -2295,11 +2470,14 @@ export class BankLoansComponent implements OnInit {
         if (res.success) {
           this.selectedLoanDetail = res.data;
           const isInterestOnly = res.data.calculation_method === 'interest_only';
+          const defaultAmt = isInterestOnly
+            ? (res.data.current_periodic_interest || res.data.periodic_payable_amount)
+            : res.data.periodic_payable_amount;
           this.paymentForm = {
             payment_type: isInterestOnly ? 'interest_only' : 'emi',
-            total_amount: isInterestOnly
-              ? (res.data.current_periodic_interest || res.data.periodic_payable_amount)
-              : res.data.periodic_payable_amount,
+            total_amount: defaultAmt,
+            principal_component: 0,
+            interest_component: isInterestOnly ? defaultAmt : 0,
             payment_date: new Date().toISOString().slice(0, 10),
             payment_method: res.data.loan_source === 'bank' ? 'bank_transfer' : 'cash',
             notes: ''
@@ -2323,15 +2501,52 @@ export class BankLoansComponent implements OnInit {
   onPaymentTypeChange(): void {
     if (!this.selectedLoanDetail) return;
     const d = this.selectedLoanDetail;
+    const cycleInt = d.current_periodic_interest || 0;
     if (this.paymentForm.payment_type === 'interest_only') {
-      this.paymentForm.total_amount = d.current_periodic_interest || d.periodic_payable_amount;
+      this.paymentForm.interest_component = cycleInt;
+      this.paymentForm.principal_component = 0;
+      this.paymentForm.total_amount = cycleInt || d.periodic_payable_amount;
+    } else if (this.paymentForm.payment_type === 'interest_and_principal') {
+      this.paymentForm.interest_component = cycleInt;
+      this.paymentForm.principal_component = Math.min(d.remaining_principal, 10000);
+      this.syncSplitPaymentTotal();
+    } else if (this.paymentForm.payment_type === 'principal_part') {
+      this.paymentForm.interest_component = 0;
+      this.paymentForm.principal_component = Math.min(d.remaining_principal, 10000);
+      this.paymentForm.total_amount = this.paymentForm.principal_component;
     } else if (this.paymentForm.payment_type === 'charges_recovery') {
+      this.paymentForm.interest_component = 0;
+      this.paymentForm.principal_component = 0;
       this.paymentForm.total_amount = d.charges_receivable || 0;
     } else if (this.paymentForm.payment_type === 'full_settlement') {
-      this.paymentForm.total_amount = Math.round(d.remaining_principal + (d.accrued_interest || 0) + (d.charges_receivable || 0));
+      const dueInt = d.calculation_method === 'interest_only' ? cycleInt : (d.accrued_interest || 0);
+      this.paymentForm.interest_component = Math.round((dueInt + (d.charges_receivable || 0)) * 100) / 100;
+      this.paymentForm.principal_component = d.remaining_principal;
+      this.syncSplitPaymentTotal();
     } else if (this.paymentForm.payment_type === 'emi') {
       this.paymentForm.total_amount = d.periodic_payable_amount;
     }
+  }
+
+  syncSplitPaymentTotal(): void {
+    const p = Math.max(0, Number(this.paymentForm.principal_component || 0));
+    const i = Math.max(0, Number(this.paymentForm.interest_component || 0));
+    this.paymentForm.total_amount = Math.round((p + i) * 100) / 100;
+  }
+
+  getProjectedRemainingAfterPay(): number {
+    if (!this.selectedLoanDetail) return 0;
+    const p = Math.max(0, Number(this.paymentForm.principal_component || 0));
+    return Math.max(0, Math.round((this.selectedLoanDetail.remaining_principal - p) * 100) / 100);
+  }
+
+  getProjectedNextInterest(): number {
+    if (!this.selectedLoanDetail) return 0;
+    const rem = this.getProjectedRemainingAfterPay();
+    const d = this.selectedLoanDetail;
+    const annual = d.loan_source === 'bank' || d.rate_type === 'yearly' ? d.interest_rate : d.interest_rate * 12;
+    const periodMonths = d.payment_frequency === 'yearly' ? 12 : (d.payment_frequency === 'half_yearly' ? 6 : 1);
+    return Math.round((rem * (annual / 100) * (periodMonths / 12)) * 100) / 100;
   }
 
   onChargeCategoryChange(): void {
@@ -2393,13 +2608,19 @@ export class BankLoansComponent implements OnInit {
     this.savingPayment = true;
     this.detailError = '';
 
-    this.api.addBankLoanPayment(this.selectedLoanDetail.id, {
+    const payload: any = {
       total_amount: this.paymentForm.total_amount,
       payment_type: this.paymentForm.payment_type,
       payment_date: this.paymentForm.payment_date,
       payment_method: this.paymentForm.payment_method,
       notes: this.paymentForm.notes
-    }).subscribe({
+    };
+    if (this.paymentForm.payment_type === 'interest_and_principal' || this.paymentForm.payment_type === 'full_settlement') {
+      payload.principal_component = Math.max(0, Number(this.paymentForm.principal_component || 0));
+      payload.interest_component = Math.max(0, Number(this.paymentForm.interest_component || 0));
+    }
+
+    this.api.addBankLoanPayment(this.selectedLoanDetail.id, payload).subscribe({
       next: () => {
         this.savingPayment = false;
         this.flashSuccess('Payment recorded successfully');
