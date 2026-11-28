@@ -275,6 +275,25 @@ export interface DailyExpense {
   created_at?: string;
 }
 
+export interface ExpenseSuggestion {
+  id: number;
+  title: string;
+  amount: number;
+  tag_id?: number | null;
+  tag_name?: string | null;
+  tag_color?: string | null;
+  tag_icon?: string | null;
+  payment_type: 'cash' | 'upi' | 'other';
+  payment_method_id?: number | null;
+  payment_app_name?: string | null;
+  method_name?: string | null;
+  method_icon?: string | null;
+  method_status?: 'active' | 'inactive' | null;
+  notes?: string | null;
+  usage_count: number;
+  last_used_at?: string | null;
+}
+
 export interface ExpenseTagBreakdown {
   tag_id: number | null;
   tag_name: string;

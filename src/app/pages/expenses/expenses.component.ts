@@ -1,12 +1,15 @@
-import { Component, OnInit, inject, ChangeDetectorRef } from '@angular/core';
+import { Component, OnInit, OnDestroy, ViewChild, ElementRef, inject, ChangeDetectorRef } from '@angular/core';
 import { CommonModule, CurrencyPipe, DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { Subject, of, timer } from 'rxjs';
+import { debounce, distinctUntilChanged, switchMap, catchError, takeUntil } from 'rxjs/operators';
 import { ApiService } from '../../core/services/api.service';
 import { 
   DailyExpense, 
   ExpenseTag, 
   ExpensePaymentMethod, 
-  ExpenseOverviewSummary 
+  ExpenseOverviewSummary,
+  ExpenseSuggestion
 } from '../../core/models/loan.model';
 
 @Component({
@@ -649,31 +652,145 @@ import {
                 <!-- Quick Preset Chips for User-Friendly Logging -->
                 @if (!isEditingExpense) {
                   <div class="form-group presets-group">
-                    <label class="form-label presets-label">⚡ Quick Select Common Expenses:</label>
-                    <div class="preset-chips">
-                      @for (p of quickPresets; track p.title) {
-                        <button 
-                          type="button" 
-                          class="preset-chip" 
-                          (click)="applyPreset(p)">
-                          <span>{{ p.icon }}</span>
-                          <span>{{ p.title }}</span>
-                        </button>
-                      }
-                    </div>
+                    @if (quickSuggestions.length > 0) {
+                      <label class="form-label presets-label">
+                        ⚡ Frequent &amp; Recent (1-Click Auto-Fill):
+                      </label>
+                      <div class="preset-chips">
+                        @for (s of quickSuggestions; track s.id + '-' + s.title) {
+                          <button 
+                            type="button" 
+                            class="preset-chip preset-chip-smart" 
+                            (click)="applySuggestion(s)"
+                            [title]="'Used ' + s.usage_count + '× · ' + (s.payment_type === 'cash' ? 'Cash' : (s.method_name || s.payment_app_name || 'UPI'))">
+                            <span>{{ s.tag_icon || '💸' }}</span>
+                            <span>{{ s.title }}</span>
+                            <span class="preset-chip-amount">₹{{ s.amount }}</span>
+                          </button>
+                        }
+                      </div>
+                    } @else {
+                      <label class="form-label presets-label">⚡ Quick Select Common Expenses:</label>
+                      <div class="preset-chips">
+                        @for (p of quickPresets; track p.title) {
+                          <button 
+                            type="button" 
+                            class="preset-chip" 
+                            (click)="applyPreset(p)">
+                            <span>{{ p.icon }}</span>
+                            <span>{{ p.title }}</span>
+                          </button>
+                        }
+                      </div>
+                    }
                   </div>
                 }
 
-                <!-- Expense Title -->
-                <div class="form-group">
-                  <label class="form-label required">What did you spend on? (Title)</label>
-                  <input 
-                    type="text" 
-                    class="form-control" 
-                    placeholder="e.g., Bus ticket, Lunch meals, Tea & snacks, Movie ticket..."
-                    [(ngModel)]="expenseFormData.title" 
-                    name="title" 
-                    required>
+                <!-- Expense Title with Smart Typeahead Suggestions -->
+                <div class="form-group autocomplete-group">
+                  <div class="label-with-action">
+                    <label class="form-label required" style="margin-bottom: 0;">What did you spend on? (Title)</label>
+                    @if (suggestionsLoading) {
+                      <span class="suggestion-status-pill">Searching...</span>
+                    } @else if (appliedSuggestionInfo) {
+                      <span class="suggestion-applied-pill">
+                        ✨ Filled ({{ appliedSuggestionInfo.usage_count }}×)
+                        <button type="button" class="suggestion-clear-link" (click)="clearAppliedSuggestion()">Reset</button>
+                      </span>
+                    }
+                  </div>
+
+                  <div class="autocomplete-wrapper">
+                    <input 
+                      #titleInput
+                      type="text" 
+                      class="form-control" 
+                      autocomplete="off"
+                      placeholder="Type e.g., Bus, Tea, Lunch, Movie..."
+                      [(ngModel)]="expenseFormData.title" 
+                      (ngModelChange)="onTitleChange($event)"
+                      (focus)="onTitleFocus()"
+                      (blur)="onTitleBlur()"
+                      (keydown)="onTitleKeydown($event)"
+                      name="title" 
+                      required>
+
+                    @if (showSuggestionsDropdown && (suggestions.length > 0 || suggestionsLoading)) {
+                      <div class="suggestions-dropdown" role="listbox" aria-label="Expense suggestions">
+                        <div class="suggestions-dropdown-header">
+                          <span>
+                            {{ expenseFormData.title.trim() ? '🔍 Matching Expense History' : '⚡ Top Frequent & Recent' }}
+                          </span>
+                          <span class="suggestions-hint-keys">↑↓ Navigate · Enter Select · Esc Close</span>
+                        </div>
+
+                        @if (suggestionsLoading && suggestions.length === 0) {
+                          <div class="suggestion-loading-row">Finding matching expenses...</div>
+                        } @else {
+                          @for (s of suggestions; track s.id + '-' + s.title; let idx = $index) {
+                            <div 
+                              class="suggestion-item" 
+                              [class.active]="idx === activeSuggestionIndex"
+                              role="option"
+                              [attr.aria-selected]="idx === activeSuggestionIndex"
+                              (mouseenter)="activeSuggestionIndex = idx"
+                              (mousedown)="onSuggestionMouseDown($event, s)">
+                              <div class="suggestion-main">
+                                <span 
+                                  class="suggestion-icon-badge" 
+                                  [style.backgroundColor]="(s.tag_color || '#4f46e5') + '1a'"
+                                  [style.color]="s.tag_color || '#4f46e5'">
+                                  {{ s.tag_icon || '💸' }}
+                                </span>
+
+                                <div class="suggestion-text-col">
+                                  <div class="suggestion-title-line">
+                                    <span class="suggestion-title">
+                                      @for (part of highlightTitleParts(s.title, expenseFormData.title); track $index) {
+                                        @if (part.match) {
+                                          <mark class="suggestion-match">{{ part.text }}</mark>
+                                        } @else {
+                                          <span>{{ part.text }}</span>
+                                        }
+                                      }
+                                    </span>
+                                    <span class="suggestion-count-badge">{{ s.usage_count }}×</span>
+                                  </div>
+
+                                  <div class="suggestion-meta-line">
+                                    @if (s.tag_name) {
+                                      <span class="suggestion-meta-chip" [style.color]="s.tag_color || '#4f46e5'">
+                                        {{ s.tag_name }}
+                                      </span>
+                                    }
+                                    <span class="suggestion-meta-chip">
+                                      {{ s.payment_type === 'cash' ? '💵 Cash' : ((s.method_icon || '📱') + ' ' + (s.method_name || s.payment_app_name || 'UPI')) }}
+                                    </span>
+                                    @if (s.notes) {
+                                      <span class="suggestion-notes-preview">{{ s.notes }}</span>
+                                    }
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div class="suggestion-right">
+                                <span class="suggestion-amount">{{ s.amount | currency:'INR':'symbol':'1.0-2' }}</span>
+                                @if (suggestionsSource === 'suggestions') {
+                                  <button 
+                                    type="button" 
+                                    class="suggestion-dismiss-btn" 
+                                    title="Remove from suggestions"
+                                    (mousedown)="onDismissSuggestionMouseDown($event, s)">
+                                    ✕
+                                  </button>
+                                }
+                              </div>
+                            </div>
+                          }
+                        }
+                      </div>
+                    }
+                  </div>
                 </div>
 
                 <div class="form-row-2">
@@ -683,6 +800,7 @@ import {
                     <div class="input-prefix-wrapper">
                       <span class="input-prefix">₹</span>
                       <input 
+                        #amountInput
                         type="number" 
                         class="form-control input-with-prefix" 
                         placeholder="0.00" 
@@ -729,7 +847,8 @@ import {
                         type="radio" 
                         name="payment_type" 
                         value="upi" 
-                        [(ngModel)]="expenseFormData.payment_type">
+                        [(ngModel)]="expenseFormData.payment_type"
+                        (ngModelChange)="onPaymentTypeChange($event)">
                       <span class="radio-label">📱 UPI App</span>
                     </label>
 
@@ -738,7 +857,8 @@ import {
                         type="radio" 
                         name="payment_type" 
                         value="cash" 
-                        [(ngModel)]="expenseFormData.payment_type">
+                        [(ngModel)]="expenseFormData.payment_type"
+                        (ngModelChange)="onPaymentTypeChange($event)">
                       <span class="radio-label">💵 Cash</span>
                     </label>
 
@@ -747,7 +867,8 @@ import {
                         type="radio" 
                         name="payment_type" 
                         value="other" 
-                        [(ngModel)]="expenseFormData.payment_type">
+                        [(ngModel)]="expenseFormData.payment_type"
+                        (ngModelChange)="onPaymentTypeChange($event)">
                       <span class="radio-label">💳 Other</span>
                     </label>
                   </div>
@@ -1760,6 +1881,214 @@ import {
       color: var(--primary);
       background: var(--primary-light);
     }
+    .preset-chip-smart {
+      padding-right: 0.55rem;
+    }
+    .preset-chip-amount {
+      background: #eef2ff;
+      color: var(--primary);
+      font-weight: 700;
+      font-size: 0.7rem;
+      padding: 1px 6px;
+      border-radius: var(--radius-full);
+    }
+
+    /* Smart Autocomplete Typeahead Dropdown */
+    .autocomplete-group {
+      position: relative;
+    }
+    .autocomplete-wrapper {
+      position: relative;
+    }
+    .suggestion-status-pill {
+      font-size: 0.72rem;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+    .suggestion-applied-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      font-size: 0.72rem;
+      font-weight: 700;
+      color: var(--success-text);
+      background: var(--success-light);
+      padding: 2px 8px;
+      border-radius: var(--radius-full);
+    }
+    .suggestion-clear-link {
+      background: none;
+      border: none;
+      color: var(--primary);
+      font-weight: 700;
+      font-size: 0.72rem;
+      cursor: pointer;
+      text-decoration: underline;
+      padding: 0;
+    }
+    .suggestions-dropdown {
+      position: absolute;
+      top: calc(100% + 4px);
+      left: 0;
+      right: 0;
+      z-index: 50;
+      background: #ffffff;
+      border: 1px solid #cbd5e1;
+      border-radius: var(--radius-md);
+      box-shadow: var(--shadow-lg);
+      max-height: 255px;
+      overflow-y: auto;
+      animation: fadeIn 0.12s ease-out;
+    }
+    .suggestions-dropdown-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 0.45rem 0.75rem;
+      background: #f8fafc;
+      border-bottom: 1px solid var(--border-color);
+      font-size: 0.7rem;
+      font-weight: 700;
+      color: var(--text-muted);
+      position: sticky;
+      top: 0;
+      z-index: 2;
+    }
+    .suggestions-hint-keys {
+      font-weight: 500;
+      color: var(--text-light);
+    }
+    @media (max-width: 640px) {
+      .suggestions-hint-keys {
+        display: none;
+      }
+      .suggestions-dropdown {
+        max-height: 220px;
+      }
+    }
+    .suggestion-loading-row {
+      padding: 0.9rem;
+      text-align: center;
+      font-size: 0.825rem;
+      color: var(--text-muted);
+    }
+    .suggestion-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.75rem;
+      padding: 0.6rem 0.75rem;
+      border-bottom: 1px solid #f1f5f9;
+      cursor: pointer;
+      transition: background-color 0.1s ease;
+    }
+    .suggestion-item:last-child {
+      border-bottom: none;
+    }
+    .suggestion-item:hover,
+    .suggestion-item.active {
+      background: #eef2ff;
+    }
+    .suggestion-main {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      min-width: 0;
+      flex: 1;
+    }
+    .suggestion-icon-badge {
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 1rem;
+      flex-shrink: 0;
+    }
+    .suggestion-text-col {
+      min-width: 0;
+      flex: 1;
+    }
+    .suggestion-title-line {
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+    .suggestion-title {
+      font-size: 0.875rem;
+      font-weight: 700;
+      color: var(--text-main);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .suggestion-match {
+      background: #fde68a;
+      color: #0f172a;
+      padding: 0 2px;
+      border-radius: 3px;
+    }
+    .suggestion-count-badge {
+      font-size: 0.675rem;
+      font-weight: 700;
+      color: var(--primary);
+      background: #e0e7ff;
+      padding: 1px 6px;
+      border-radius: var(--radius-full);
+      flex-shrink: 0;
+    }
+    .suggestion-meta-line {
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+      flex-wrap: wrap;
+      margin-top: 2px;
+      font-size: 0.72rem;
+      color: var(--text-muted);
+    }
+    .suggestion-meta-chip {
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .suggestion-notes-preview {
+      color: var(--text-light);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 170px;
+    }
+    .suggestion-right {
+      display: flex;
+      align-items: center;
+      gap: 0.45rem;
+      flex-shrink: 0;
+    }
+    .suggestion-amount {
+      font-size: 0.875rem;
+      font-weight: 800;
+      color: var(--danger);
+      white-space: nowrap;
+    }
+    .suggestion-dismiss-btn {
+      background: transparent;
+      border: 1px solid transparent;
+      color: var(--text-light);
+      border-radius: 6px;
+      width: 22px;
+      height: 22px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.72rem;
+      cursor: pointer;
+      transition: all 0.12s ease;
+    }
+    .suggestion-dismiss-btn:hover {
+      background: #fee2e2;
+      color: #dc2626;
+      border-color: #fca5a5;
+    }
 
     /* Payment Toggle Group */
     .pay-toggle-group {
@@ -1976,9 +2305,17 @@ import {
     }
   `]
 })
-export class ExpensesComponent implements OnInit {
+export class ExpensesComponent implements OnInit, OnDestroy {
   private api = inject(ApiService);
   private cdr = inject(ChangeDetectorRef);
+
+  @ViewChild('titleInput') titleInput?: ElementRef<HTMLInputElement>;
+  @ViewChild('amountInput') amountInput?: ElementRef<HTMLInputElement>;
+
+  private readonly destroy$ = new Subject<void>();
+  private readonly suggestionSearch$ = new Subject<{ query: string; immediate: boolean; force: boolean }>();
+  private readonly suggestionCache = new Map<string, ExpenseSuggestion[]>();
+  private blurCloseTimer: ReturnType<typeof setTimeout> | null = null;
 
   // Active Tab: 'overview' | 'entries'
   activeTab: 'overview' | 'entries' = 'overview';
@@ -2039,7 +2376,16 @@ export class ExpensesComponent implements OnInit {
     notes: ''
   };
 
-  // Quick Preset Templates for Bus, Food, Snacks, Cinema, etc.
+  // Smart Expense Suggestions State
+  suggestions: ExpenseSuggestion[] = [];
+  quickSuggestions: ExpenseSuggestion[] = [];
+  suggestionsSource: 'suggestions' | 'history' = 'suggestions';
+  suggestionsLoading: boolean = false;
+  showSuggestionsDropdown: boolean = false;
+  activeSuggestionIndex: number = -1;
+  appliedSuggestionInfo: ExpenseSuggestion | null = null;
+
+  // Quick Preset Templates for Bus, Food, Snacks, Cinema, etc. (Fallback when no history yet)
   quickPresets = [
     { title: 'Bus Ticket', icon: '🚌', tagKeyword: 'Bus' },
     { title: 'Lunch Meals', icon: '🍽️', tagKeyword: 'Food' },
@@ -2087,7 +2433,94 @@ export class ExpensesComponent implements OnInit {
 
   ngOnInit() {
     this.initYearsList();
+    this.initSuggestionStream();
     this.refreshAll();
+  }
+
+  ngOnDestroy() {
+    if (this.blurCloseTimer) {
+      clearTimeout(this.blurCloseTimer);
+      this.blurCloseTimer = null;
+    }
+    this.destroy$.next();
+    this.destroy$.complete();
+  }
+
+  private initSuggestionStream() {
+    this.suggestionSearch$
+      .pipe(
+        debounce((req) => timer(req.immediate ? 0 : 220)),
+        distinctUntilChanged((prev, curr) => {
+          if (curr.force) return false;
+          const prevKey = prev.query.trim().toLowerCase();
+          const currKey = curr.query.trim().toLowerCase();
+          return prevKey === currKey && this.suggestionCache.has(currKey);
+        }),
+        switchMap((req) => {
+          const normalizedKey = req.query.trim().toLowerCase();
+          if (!req.force && this.suggestionCache.has(normalizedKey)) {
+            return of({
+              success: true,
+              source: this.suggestionsSource,
+              data: this.suggestionCache.get(normalizedKey)!,
+              normalizedKey
+            });
+          }
+
+          this.suggestionsLoading = true;
+          this.cdr.markForCheck();
+
+          return this.api.getExpenseSuggestions(req.query, 8).pipe(
+            switchMap((res) =>
+              of({
+                success: res.success,
+                source: res.source || 'suggestions',
+                data: res.data || [],
+                normalizedKey
+              })
+            ),
+            catchError((err) => {
+              console.error('Failed to fetch expense suggestions:', err);
+              return of({
+                success: false,
+                source: this.suggestionsSource,
+                data: [] as ExpenseSuggestion[],
+                normalizedKey
+              });
+            })
+          );
+        }),
+        takeUntil(this.destroy$)
+      )
+      .subscribe((result) => {
+        this.suggestionsLoading = false;
+        if (result.success) {
+          this.suggestionsSource = result.source;
+          this.suggestions = result.data;
+          this.cacheSuggestionResult(result.normalizedKey, result.data);
+          if (result.normalizedKey === '') {
+            this.quickSuggestions = result.data.slice(0, 6);
+          }
+        } else {
+          this.suggestions = [];
+        }
+        this.activeSuggestionIndex = -1;
+        this.cdr.markForCheck();
+      });
+  }
+
+  private cacheSuggestionResult(key: string, items: ExpenseSuggestion[]) {
+    if (this.suggestionCache.size >= 50) {
+      const oldestKey = this.suggestionCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        this.suggestionCache.delete(oldestKey);
+      }
+    }
+    this.suggestionCache.set(key, items);
+  }
+
+  private invalidateSuggestionCache() {
+    this.suggestionCache.clear();
   }
 
   private initYearsList() {
@@ -2155,10 +2588,36 @@ export class ExpensesComponent implements OnInit {
 
   refreshAll() {
     this.loading = true;
+    this.invalidateSuggestionCache();
     this.loadTags();
     this.loadPaymentMethods();
     this.loadExpenses();
     this.loadOverview();
+    this.loadQuickSuggestions(true);
+  }
+
+  loadQuickSuggestions(force: boolean = false) {
+    if (!force && this.suggestionCache.has('')) {
+      this.quickSuggestions = this.suggestionCache.get('')!.slice(0, 6);
+      this.cdr.markForCheck();
+      return;
+    }
+
+    this.api.getExpenseSuggestions('', 8).pipe(takeUntil(this.destroy$)).subscribe({
+      next: (res) => {
+        if (res.success) {
+          this.suggestionsSource = res.source || 'suggestions';
+          const items = res.data || [];
+          this.cacheSuggestionResult('', items);
+          this.quickSuggestions = items.slice(0, 6);
+          if (this.showSuggestionsDropdown && !this.expenseFormData.title.trim()) {
+            this.suggestions = items;
+          }
+        }
+        this.cdr.markForCheck();
+      },
+      error: (err) => console.error('Failed to load quick suggestions:', err)
+    });
   }
 
   loadOverview() {
@@ -2293,6 +2752,9 @@ export class ExpensesComponent implements OnInit {
   openAddExpenseModal() {
     this.isEditingExpense = false;
     this.editingExpenseId = null;
+    this.appliedSuggestionInfo = null;
+    this.showSuggestionsDropdown = false;
+    this.activeSuggestionIndex = -1;
 
     // Find default UPI method
     const def = this.paymentMethods.find(m => m.is_default && m.type === 'upi') || this.paymentMethods.find(m => m.type === 'upi');
@@ -2308,11 +2770,17 @@ export class ExpensesComponent implements OnInit {
       notes: ''
     };
     this.showExpenseModal = true;
+    this.loadQuickSuggestions();
+    setTimeout(() => this.titleInput?.nativeElement?.focus(), 30);
   }
 
   openEditExpenseModal(exp: DailyExpense) {
     this.isEditingExpense = true;
     this.editingExpenseId = exp.id;
+    this.appliedSuggestionInfo = null;
+    this.showSuggestionsDropdown = false;
+    this.activeSuggestionIndex = -1;
+
     this.expenseFormData = {
       title: exp.title,
       amount: exp.amount,
@@ -2328,10 +2796,251 @@ export class ExpensesComponent implements OnInit {
 
   closeExpenseModal() {
     this.showExpenseModal = false;
+    this.closeSuggestionsDropdown();
+  }
+
+  onTitleFocus() {
+    if (this.blurCloseTimer) {
+      clearTimeout(this.blurCloseTimer);
+      this.blurCloseTimer = null;
+    }
+    if (!this.isEditingExpense) {
+      this.showSuggestionsDropdown = true;
+      this.triggerSuggestionLookup(this.expenseFormData.title || '', { immediate: true });
+    }
+  }
+
+  onTitleBlur() {
+    if (this.blurCloseTimer) {
+      clearTimeout(this.blurCloseTimer);
+    }
+    this.blurCloseTimer = setTimeout(() => {
+      this.closeSuggestionsDropdown();
+    }, 150);
+  }
+
+  onTitleChange(value: string) {
+    if (this.appliedSuggestionInfo && value.trim() !== this.appliedSuggestionInfo.title) {
+      this.appliedSuggestionInfo = null;
+    }
+    this.showSuggestionsDropdown = true;
+    this.activeSuggestionIndex = -1;
+    this.triggerSuggestionLookup(value || '');
+  }
+
+  onTitleKeydown(event: KeyboardEvent) {
+    if (!this.showSuggestionsDropdown || this.suggestions.length === 0) {
+      if (event.key === 'ArrowDown' && !this.showSuggestionsDropdown) {
+        event.preventDefault();
+        this.showSuggestionsDropdown = true;
+        this.triggerSuggestionLookup(this.expenseFormData.title || '', { immediate: true });
+      }
+      return;
+    }
+
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      this.activeSuggestionIndex = (this.activeSuggestionIndex + 1) % this.suggestions.length;
+      this.scrollActiveSuggestionIntoView();
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      this.activeSuggestionIndex =
+        this.activeSuggestionIndex <= 0 ? this.suggestions.length - 1 : this.activeSuggestionIndex - 1;
+      this.scrollActiveSuggestionIntoView();
+    } else if (event.key === 'Enter' && this.activeSuggestionIndex >= 0) {
+      const selected = this.suggestions[this.activeSuggestionIndex];
+      if (selected) {
+        event.preventDefault();
+        this.applySuggestion(selected);
+      }
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      this.closeSuggestionsDropdown();
+    } else if (event.key === 'Tab') {
+      this.closeSuggestionsDropdown();
+    }
+  }
+
+  private scrollActiveSuggestionIntoView() {
+    setTimeout(() => {
+      const el = document.querySelector('.suggestions-dropdown .suggestion-item.active');
+      el?.scrollIntoView({ block: 'nearest' });
+    }, 0);
+  }
+
+  private triggerSuggestionLookup(query: string, options?: { immediate?: boolean; force?: boolean }) {
+    const normalizedKey = query.trim().toLowerCase();
+    const force = Boolean(options?.force);
+
+    if (!force && this.suggestionCache.has(normalizedKey)) {
+      this.suggestions = this.suggestionCache.get(normalizedKey)!;
+      this.suggestionsLoading = false;
+      this.activeSuggestionIndex = -1;
+      this.cdr.markForCheck();
+      this.suggestionSearch$.next({ query, immediate: true, force: false });
+      return;
+    }
+
+    this.suggestionSearch$.next({
+      query,
+      immediate: Boolean(options?.immediate),
+      force
+    });
+  }
+
+  onSuggestionMouseDown(event: MouseEvent, suggestion: ExpenseSuggestion) {
+    event.preventDefault();
+    if (this.blurCloseTimer) {
+      clearTimeout(this.blurCloseTimer);
+      this.blurCloseTimer = null;
+    }
+    this.applySuggestion(suggestion);
+  }
+
+  onDismissSuggestionMouseDown(event: MouseEvent, suggestion: ExpenseSuggestion) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (this.blurCloseTimer) {
+      clearTimeout(this.blurCloseTimer);
+      this.blurCloseTimer = null;
+    }
+    this.removeSuggestion(suggestion);
+  }
+
+  applySuggestion(suggestion: ExpenseSuggestion) {
+    this.expenseFormData.title = suggestion.title;
+    this.expenseFormData.amount = suggestion.amount > 0 ? suggestion.amount : null;
+
+    // Resolve tag safely against current user tags
+    const matchedTag = suggestion.tag_id
+      ? this.tags.find((t) => t.id === suggestion.tag_id)
+      : null;
+    this.expenseFormData.tag_id = matchedTag ? matchedTag.id : (this.tags.length > 0 ? this.tags[0].id : null);
+
+    // Resolve payment type and UPI app
+    const payType = suggestion.payment_type || 'upi';
+    this.expenseFormData.payment_type = payType;
+
+    if (payType === 'upi') {
+      const upiApps = this.upiMethodsList;
+      const matchedApp =
+        upiApps.find((m) => suggestion.payment_method_id && m.id === suggestion.payment_method_id) ||
+        upiApps.find(
+          (m) =>
+            (suggestion.payment_app_name || suggestion.method_name) &&
+            m.name.toLowerCase() === (suggestion.payment_app_name || suggestion.method_name || '').toLowerCase()
+        ) ||
+        upiApps.find((m) => m.is_default) ||
+        upiApps[0] ||
+        null;
+      this.expenseFormData.payment_method_id = matchedApp ? matchedApp.id : null;
+      this.expenseFormData.payment_app_name = matchedApp ? matchedApp.name : (suggestion.payment_app_name || '');
+    } else if (payType === 'cash') {
+      this.expenseFormData.payment_method_id = null;
+      this.expenseFormData.payment_app_name = 'Cash';
+    } else {
+      this.expenseFormData.payment_method_id = null;
+      this.expenseFormData.payment_app_name = suggestion.payment_app_name || 'Other';
+    }
+
+    this.expenseFormData.notes = suggestion.notes || '';
+    this.appliedSuggestionInfo = suggestion;
+    this.closeSuggestionsDropdown();
+    this.cdr.markForCheck();
+
+    setTimeout(() => {
+      const input = this.amountInput?.nativeElement;
+      if (input) {
+        input.focus();
+        input.select();
+      }
+    }, 0);
+  }
+
+  clearAppliedSuggestion() {
+    const def = this.paymentMethods.find(m => m.is_default && m.type === 'upi') || this.paymentMethods.find(m => m.type === 'upi');
+    this.appliedSuggestionInfo = null;
+    this.expenseFormData = {
+      title: '',
+      amount: null,
+      expense_date: this.expenseFormData.expense_date || new Date().toISOString().slice(0, 10),
+      tag_id: this.tags.length > 0 ? this.tags[0].id : null,
+      payment_type: 'upi',
+      payment_method_id: def ? def.id : null,
+      payment_app_name: def ? def.name : '',
+      notes: ''
+    };
+    this.cdr.markForCheck();
+    setTimeout(() => this.titleInput?.nativeElement?.focus(), 0);
+  }
+
+  closeSuggestionsDropdown() {
+    this.showSuggestionsDropdown = false;
+    this.activeSuggestionIndex = -1;
+    this.cdr.markForCheck();
+  }
+
+  removeSuggestion(suggestion: ExpenseSuggestion) {
+    if (this.suggestionsSource !== 'suggestions') return;
+
+    this.api.deleteExpenseSuggestion(suggestion.id).pipe(takeUntil(this.destroy$)).subscribe({
+      next: () => {
+        this.suggestions = this.suggestions.filter((item) => item.id !== suggestion.id);
+        this.quickSuggestions = this.quickSuggestions.filter((item) => item.id !== suggestion.id);
+        this.invalidateSuggestionCache();
+        if (this.suggestions.length === 0) {
+          this.showSuggestionsDropdown = false;
+        }
+        this.cdr.markForCheck();
+      },
+      error: (err) => {
+        this.showError(err.error?.error || 'Failed to remove suggestion');
+      }
+    });
+  }
+
+  onPaymentTypeChange(type: 'upi' | 'cash' | 'other') {
+    if (type === 'upi' && !this.expenseFormData.payment_method_id) {
+      const def = this.upiMethodsList.find(m => m.is_default) || this.upiMethodsList[0];
+      if (def) {
+        this.expenseFormData.payment_method_id = def.id;
+        this.expenseFormData.payment_app_name = def.name;
+      }
+    }
+  }
+
+  highlightTitleParts(title: string, query: string): Array<{ text: string; match: boolean }> {
+    const q = (query || '').trim();
+    if (!q) {
+      return [{ text: title, match: false }];
+    }
+
+    const lowerTitle = title.toLowerCase();
+    const lowerQ = q.toLowerCase();
+    const parts: Array<{ text: string; match: boolean }> = [];
+    let startIndex = 0;
+    let matchIndex = lowerTitle.indexOf(lowerQ, startIndex);
+
+    while (matchIndex !== -1) {
+      if (matchIndex > startIndex) {
+        parts.push({ text: title.slice(startIndex, matchIndex), match: false });
+      }
+      parts.push({ text: title.slice(matchIndex, matchIndex + q.length), match: true });
+      startIndex = matchIndex + q.length;
+      matchIndex = lowerTitle.indexOf(lowerQ, startIndex);
+    }
+
+    if (startIndex < title.length) {
+      parts.push({ text: title.slice(startIndex), match: false });
+    }
+
+    return parts.length > 0 ? parts : [{ text: title, match: false }];
   }
 
   applyPreset(preset: { title: string; icon: string; tagKeyword: string }) {
     this.expenseFormData.title = preset.title;
+    this.appliedSuggestionInfo = null;
     // Auto-match tag
     const matched = this.tags.find(t => t.name.toLowerCase().includes(preset.tagKeyword.toLowerCase()));
     if (matched) {
@@ -2362,7 +3071,10 @@ export class ExpensesComponent implements OnInit {
       tag_id: this.expenseFormData.tag_id,
       payment_type: this.expenseFormData.payment_type,
       payment_method_id: this.expenseFormData.payment_type === 'upi' ? this.expenseFormData.payment_method_id : null,
-      payment_app_name: this.expenseFormData.payment_type === 'upi' ? this.expenseFormData.payment_app_name : 'Cash',
+      payment_app_name:
+        this.expenseFormData.payment_type === 'upi'
+          ? this.expenseFormData.payment_app_name
+          : (this.expenseFormData.payment_type === 'cash' ? 'Cash' : 'Other'),
       notes: this.expenseFormData.notes ? this.expenseFormData.notes.trim() : ''
     };
 
@@ -2370,10 +3082,12 @@ export class ExpensesComponent implements OnInit {
       this.api.updateExpense(this.editingExpenseId, payload).subscribe({
         next: (res) => {
           this.savingExpense = false;
+          this.invalidateSuggestionCache();
           this.closeExpenseModal();
           this.showSuccess('Expense updated successfully');
           this.loadExpenses();
           this.loadOverview();
+          this.loadQuickSuggestions(true);
         },
         error: (err) => {
           this.savingExpense = false;
@@ -2384,10 +3098,12 @@ export class ExpensesComponent implements OnInit {
       this.api.createExpense(payload).subscribe({
         next: (res) => {
           this.savingExpense = false;
+          this.invalidateSuggestionCache();
           this.closeExpenseModal();
           this.showSuccess('Expense recorded successfully');
           this.loadExpenses();
           this.loadOverview();
+          this.loadQuickSuggestions(true);
         },
         error: (err) => {
           this.savingExpense = false;
@@ -2423,8 +3139,10 @@ export class ExpensesComponent implements OnInit {
 
   closeManageTagsModal() {
     this.showTagsModal = false;
+    this.invalidateSuggestionCache();
     this.loadTags();
     this.loadOverview();
+    this.loadQuickSuggestions(true);
   }
 
   resetTagForm() {
@@ -2507,8 +3225,10 @@ export class ExpensesComponent implements OnInit {
 
   closeManageMethodsModal() {
     this.showMethodsModal = false;
+    this.invalidateSuggestionCache();
     this.loadPaymentMethods();
     this.loadOverview();
+    this.loadQuickSuggestions(true);
   }
 
   resetMethodForm() {

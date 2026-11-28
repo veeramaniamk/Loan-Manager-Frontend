@@ -18,6 +18,7 @@ import {
   ExpenseTag,
   ExpensePaymentMethod,
   ExpenseOverviewSummary,
+  ExpenseSuggestion,
   SmsDevice,
   SmsMessage,
   SmsNotification,
@@ -370,6 +371,21 @@ export class ApiService {
 
   deleteExpense(id: number): Observable<{ success: boolean; message: string }> {
     return this.http.delete<{ success: boolean; message: string }>(`${this.baseUrl}/expenses/${id}`);
+  }
+
+  getExpenseSuggestions(query: string = '', limit: number = 8): Observable<{ success: boolean; source?: 'suggestions' | 'history'; data: ExpenseSuggestion[] }> {
+    let params = new HttpParams().set('limit', limit.toString());
+    if (query.trim()) {
+      params = params.set('q', query.trim());
+    }
+    return this.http.get<{ success: boolean; source?: 'suggestions' | 'history'; data: ExpenseSuggestion[] }>(
+      `${this.baseUrl}/expenses/suggestions`,
+      { params }
+    );
+  }
+
+  deleteExpenseSuggestion(id: number): Observable<{ success: boolean; message: string }> {
+    return this.http.delete<{ success: boolean; message: string }>(`${this.baseUrl}/expenses/suggestions/${id}`);
   }
 
   getExpenseOverview(mode: 'monthly' | 'yearly' = 'monthly', year?: number, month?: number): Observable<{ success: boolean; data: ExpenseOverviewSummary }> {
